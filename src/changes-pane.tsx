@@ -86,6 +86,8 @@ export interface ChangesPaneProps {
   texts: ReadonlyMap<string, Text>
   sectionOf(file: string, byte: number): string | null
   drafts: Map<string, string>
+  /** Another number for each word typed into one of them. */
+  drafted: number
   /** Which have words of the author's own, other than the suggested ones. */
   mine: ReadonlySet<string>
   /** The row whose Accept was pressed once, of a change the paper would not compile with. */
@@ -127,7 +129,7 @@ export function ChangesPane(props: ChangesPaneProps) {
   /** The row whose reason or box was just asked for: that field takes the focus, and one that is only drawn again does not. */
   const asked = useRef<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
-  const [, redraw] = useState(0)
+  const [reasoned, redraw] = useState(0)
 
   const box = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -374,6 +376,33 @@ export function ChangesPane(props: ChangesPaneProps) {
     step(by)
   }
 
+  /* A key typed in the source beside it draws nothing here that did not change. */
+  const list = useMemo(
+    () =>
+      drawn.map((card, i) => (
+        <CardView
+          key={names[i]}
+          card={card}
+          all={props.proposals}
+          texts={props.texts}
+          sectionOf={props.sectionOf}
+          drafts={props.drafts}
+          mine={props.mine}
+          anyway={props.anyway}
+          inTab={inTab}
+          at={at}
+          editing={editing}
+          declining={declining}
+          reasons={memory.reasons}
+          deleting={deleting}
+          canShow={props.canShow}
+          acts={stable}
+        />
+      )),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cards, room, props.proposals, props.texts, props.sectionOf, props.drafts, props.drafted, props.mine, props.anyway, inTab, at, editing, declining, reasoned, deleting, props.canShow],
+  )
+
   const shown = FILTERS.filter((one) => counts.by[one] > 0)
   const says = !props.heard
     ? 'Still asking whether a change is waiting on this paper.'
@@ -421,26 +450,7 @@ export function ChangesPane(props: ChangesPaneProps) {
           </p>
         )}
         <ol className="m-0 list-none p-0" data-changes-drawn={drawn.length} data-changes-of={cards.length}>
-          {drawn.map((card, i) => (
-            <CardView
-              key={names[i]}
-              card={card}
-              all={props.proposals}
-              texts={props.texts}
-              sectionOf={props.sectionOf}
-              drafts={props.drafts}
-              mine={props.mine}
-              anyway={props.anyway}
-              inTab={inTab}
-              at={at}
-              editing={editing}
-              declining={declining}
-              reasons={memory.reasons}
-              deleting={deleting}
-              canShow={props.canShow}
-              acts={stable}
-            />
-          ))}
+          {list}
         </ol>
         {props.outside > 0 && (
           <p className="text-muted-foreground px-2 py-1" data-changes-outside>

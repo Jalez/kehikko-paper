@@ -1630,7 +1630,7 @@ export function Workspace({
   const drafts = useRef(new Map<string, string>())
   /* Which suggestions have words of the author's own, for what is drawn by the page and not by the editor; and a turn of it for each word typed. */
   const [ownWords, setOwnWords] = useState<ReadonlySet<string>>(() => new Set())
-  const [, setDrafted] = useState(0)
+  const [drafted, setDrafted] = useState(0)
   const syncMine = useCallback(() => {
     const next = new Set(proposalsNow.current.filter((p) => drafts.current.has(p.id) && drafts.current.get(p.id) !== (p.asked?.replace ?? p.text)).map((p) => p.id))
     setOwnWords((was) => (was.size === next.size && [...next].every((id) => was.has(id)) ? was : next))
@@ -2779,6 +2779,7 @@ export function Workspace({
             texts={texts}
             sectionOf={sectionOf}
             drafts={drafts.current}
+            drafted={drafted}
             mine={ownWords}
             anyway={anyway?.id ?? null}
             editingInSource={editing}
