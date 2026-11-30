@@ -839,6 +839,22 @@ describe('while it is open', () => {
     expect(answered()).toEqual([])
   })
 
+  test('it comes back to where it was scrolled', async () => {
+    propose('a tpyo in', 'a typo in')
+    await open(1)
+    const scroller = $('[data-changes-scroller]')!
+    act(() => {
+      scroller.scrollTop = 120
+      scroller.dispatchEvent(new Event('scroll'))
+    })
+    press('pane', 'source')
+    await wait()
+    expect($('[data-changes-scroller]')).toBeNull()
+    press('pane', 'changes')
+    await wait()
+    expect($('[data-changes-scroller]')!.scrollTop).toBe(120)
+  })
+
   test('one that was answered elsewhere, pressed before it was heard of, says so and answers nothing', async () => {
     const a = propose('a tpyo in', 'a typo in', { agent: 'a' })
     await open(1)

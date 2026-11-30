@@ -51,10 +51,12 @@ export interface PaneMemory {
   /** The current row. */
   at: string | null
   scroll: number
+  /** How many rows were drawn: enough to be scrolled to there. */
+  room: number
   /** Reasons for declining being written, by row. */
   reasons: Map<string, string>
 }
-export const newMemory = (): PaneMemory => ({ at: null, scroll: 0, reasons: new Map() })
+export const newMemory = (): PaneMemory => ({ at: null, scroll: 0, room: 0, reasons: new Map() })
 
 /** What the page asks of the list: the header's items and the keys act on its current row while it is in front. */
 export interface PaneControl {
@@ -136,7 +138,8 @@ export function ChangesPane(props: ChangesPaneProps) {
 
   /* ---- Drawn a few at a time -------------------------------------------- */
 
-  const [room, setRoom] = useState(() => Math.max(CHUNK, (memory.at === null ? 0 : order.indexOf(memory.at)) + CHUNK / 2))
+  const [room, setRoom] = useState(() => Math.max(CHUNK, memory.room, (memory.at === null ? 0 : order.indexOf(memory.at)) + CHUNK / 2))
+  memory.room = room
   const drawn: Card[] = []
   let rows = 0
   for (const card of cards) {
@@ -203,6 +206,11 @@ export function ChangesPane(props: ChangesPaneProps) {
       }
     }
   }
+  /* Back on this tab: where it was. Before the effect below, which says where it is. */
+  useLayoutEffect(() => {
+    if (scroller.current && memory.scroll > 0) scroller.current.scrollTop = memory.scroll
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   useLayoutEffect(() => {
     const before = was.current
     was.current = order
@@ -233,12 +241,6 @@ export function ChangesPane(props: ChangesPaneProps) {
     }
     measure()
   })
-  /* Back on this tab: where it was. */
-  useLayoutEffect(() => {
-    if (scroller.current && memory.scroll > 0) scroller.current.scrollTop = memory.scroll
-    measure()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
   useEffect(() => {
     const away = (event: Event) => {
       if (event.target instanceof Node && !box.current?.contains(event.target)) within.current = null
