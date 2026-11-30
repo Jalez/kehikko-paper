@@ -2106,6 +2106,11 @@ export function Workspace({
   useEffect(() => {
     if (!listOpen) setListAt(null)
   }, [listOpen])
+  /* What was declined lately is listed over the source, and pushes it down: what is declined in the list joins it when
+     the list is left, so that the source beside it does not move. */
+  const declinedIds = useRef(new Set<string>())
+  if (!listOpen) declinedIds.current = new Set(wire.facts.declined.map((one) => one.id))
+  const declinedShown = listOpen ? wire.facts.declined.filter((one) => declinedIds.current.has(one.id)) : wire.facts.declined
   /* The text a change is drawn against, for every file one is in. Typing in the source beside the list is never held up by it. */
   const openable = useMemo(() => filesOf(paper), [paper])
   const listFiles = listOpen ? [...new Set(inList.map((p) => p.file))].filter((name) => openable.includes(name)).join('\n') : ''
@@ -2745,7 +2750,7 @@ export function Workspace({
           </div>
           )}
           <DeclinedList
-            list={wire.facts.declined}
+            list={declinedShown}
             onReason={(id, reason) => wire.review({ action: 'decline-reason', id, reason })}
             sectionOf={(name, from) => sectionAt(sections, name, from)?.title ?? null}
             onShow={(name, from) => go({ file: name, bytes: { from, to: from }, focus: true })}

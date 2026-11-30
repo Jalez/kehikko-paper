@@ -485,6 +485,19 @@ describe('an answer is the same one as in the source', () => {
     await waitFor(() => expect(rows()).toEqual([]))
   })
 
+  test('cancelling a group in the files cancels all of it, also where somebody suggested other words for one of its places', async () => {
+    list()
+    write(SOURCE.replace('Another claim', 'Another strong claim').replace('A claim with', 'One claim with'))
+    propose('Another strong claim', 'Another weak claim', { agent: 'b' })
+    await open(3)
+    const own = list().filter((p) => p.kind === 'disk')
+    expect(own.map((p) => p.group === own[0]!.group && p.group !== undefined)).toEqual([true, true])
+    const free = own.find((p) => !p.alt)!
+    expect(decline(free.id).textContent).toContain('Cancel all 2')
+    click(decline(free.id))
+    await waitFor(() => expect(disk()).toBe(SOURCE))
+  })
+
   test('accepting a change in the files moves the baseline and writes nothing', async () => {
     list()
     const text = SOURCE.replace('Another claim', 'Another strong claim')
@@ -709,6 +722,21 @@ describe('the source is left alone', () => {
     await waitFor(() => expect(disk()).toContain('a last'))
     await wait(60)
     expect(kept).toBe(0)
+  })
+
+  test('what is declined in the list joins what is listed over the source when the list is left', async () => {
+    const [a, b] = many()
+    elsewhere(a!.id, 'reject')
+    await open(2)
+    const over = () => all('[data-declined-item]').map((el) => el.getAttribute('data-declined-item'))
+    expect(over()).toEqual([a!.id])
+    click(decline(b!.id))
+    click($('[data-change-decline-submit]', row(b!.id)))
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    await wait(60)
+    expect(over()).toEqual([a!.id])
+    press('pane', 'source')
+    await waitFor(() => expect(over().sort()).toEqual([a!.id, b!.id].sort()))
   })
 
   test('Show goes there, and to the version that was pressed', async () => {
