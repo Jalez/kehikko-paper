@@ -231,6 +231,9 @@ function paintMine(tag: Element, mine: boolean): void {
   if (key) key.hidden = mine
 }
 
+/** The suggested words an author's draft was begun on, by suggestion id: what is suggested may be other words by now. */
+const draftedOn = new Map<string, string>()
+
 /**
  * The edit the caret has been put in, by suggestion id. Once per edit: a box is
  * drawn again whenever its line is (a click on another line does it), and one
@@ -305,6 +308,7 @@ class ProposedWidget extends WidgetType {
     area.value = on.drafts.get(one.id) ?? one.replacement
     area.rows = Math.min(10, Math.max(1, area.value.split('\n').length))
     area.addEventListener('input', () => {
+      if (!on.drafts.has(one.id)) draftedOn.set(one.id, one.replacement)
       on.drafts.set(one.id, area.value)
       on.draft(one.id, area.value)
       for (const mark of area.ownerDocument.querySelectorAll<HTMLElement>(`[data-sugg-tag="${CSS.escape(one.id)}"] .cm-sugg-adj`)) {
@@ -315,6 +319,20 @@ class ProposedWidget extends WidgetType {
     })
     area.addEventListener('focus', () => on.edit?.(one.id))
     span.append(area)
+    /* The agent revised it while the author's own words are in the box: Accept as suggested takes these, so these are shown. */
+    if (on.drafts.has(one.id) && draftedOn.get(one.id) !== undefined && draftedOn.get(one.id) !== one.replacement) {
+      const newer = document.createElement('span')
+      newer.className = 'cm-sugg-newer'
+      newer.setAttribute('data-sugg-newer', one.id)
+      const says = document.createElement('span')
+      says.className = 'cm-sugg-note'
+      says.textContent = 'The suggestion changed while you edited it. It now reads:'
+      const words = document.createElement('span')
+      words.className = 'cm-sugg-newer-text'
+      words.textContent = one.replacement || '(nothing: it deletes the passage)'
+      newer.append(says, words)
+      span.append(newer)
+    }
     const grow = () => {
       area.style.height = 'auto'
       area.style.height = `${area.scrollHeight + 2}px`

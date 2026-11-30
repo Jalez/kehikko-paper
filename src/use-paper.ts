@@ -9,6 +9,7 @@ const AS_WRITTEN: KeptCodec<string> = { read: (state) => state, write: (state) =
 
 import type { Standing } from '../git.ts'
 import type { Proposal } from '../latex/propose.ts'
+import { seenOf } from '../latex/seen.ts'
 import type { Paper } from '../store.ts'
 import { json, knownAs, post, standIn, standingIn } from './api.ts'
 import { headerDrawn, rememberHeaderDrawn } from './header-fallback.tsx'
@@ -93,6 +94,13 @@ export interface ReviewFacts {
   untracked: { file: string; why: string }[]
   /** Suggestions declined, set aside or withdrawn lately, newest first, with the reason given for a declined one ('' for none). */
   declined: Declined[]
+}
+
+/** What became of an answer: what is still waiting, whether it was taken, and whether it was not because the words are others now. */
+export interface Answered {
+  left: Proposal[]
+  ok: boolean
+  changed: boolean
 }
 
 /** One suggestion the person declined, as the page lists it while a reason can still be given. */
@@ -380,7 +388,16 @@ export function usePaper(framed: boolean) {
     setDisk(paper.hashes)
   }, [])
 
-  const [proposals, setProposals] = useState<Proposal[]>([])
+  const [proposals, setList] = useState<Proposal[]>([])
+  /* The list as last heard, which may be a moment ahead of the one drawn (`waiting`). */
+  const latest = useRef<Proposal[]>([])
+  const setProposals = useCallback((list: Proposal[]) => {
+    latest.current = list
+    setList(list)
+  }, [])
+  /* The list as it is DRAWN: what the person has before them, and what an answer says they saw. */
+  const waiting = useRef<Proposal[]>([])
+  waiting.current = proposals
   const [facts, setFacts] = useState<ReviewFacts>(NO_FACTS)
   /** The paper the list of suggestions has been HEARD for: before that an empty list is not "none waiting". */
   const [heardFor, setHeardFor] = useState<string | null>(null)
@@ -428,10 +445,21 @@ export function usePaper(framed: boolean) {
     async (
       id: string,
       decision: 'accept' | 'reject',
-      options: { replaces?: Record<string, string>; confirm?: boolean; reason?: string } = {},
-    ): Promise<Proposal[] | null> => {
+      options: {
+        replaces?: Record<string, string>
+        confirm?: boolean
+        reason?: string
+        /**
+         * The words that were on the screen (`latex/seen.ts`), worked out once what the editor holds is
+         * saved, from the list as it then is. Left out: the list as it is drawn when this is called.
+         */
+        seen?: (now: readonly Proposal[]) => Record<string, string>
+      } = {},
+    ): Promise<Answered | null> => {
       const paper = showing.current
       if (!paper || deciding.current) return null
+      /* Taken NOW, before anything is waited for: what arrives meanwhile has not been seen. */
+      const drawn = seenOf(waiting.current, id)
       deciding.current = true
       setBusy(true)
       try {
@@ -445,6 +473,7 @@ export function usePaper(framed: boolean) {
           {
             id,
             decision,
+            seen: options.seen ? options.seen(latest.current) : drawn,
             ...(options.replaces && Object.keys(options.replaces).length ? { replaces: options.replaces } : {}),
             ...(options.confirm ? { confirm: true } : {}),
             ...(decision === 'reject' && options.reason ? { reason: options.reason } : {}),
@@ -456,7 +485,7 @@ export function usePaper(framed: boolean) {
         if (next) setFacts(next)
         if (body.paper) setPaper(body.paper as Paper)
         setSaid(body.ok === true ? String(body.said ?? '') : String(body.error ?? 'That suggestion was not answered.'))
-        return left
+        return left ? { left, ok: body.ok === true, changed: body.changed === true } : null
       } catch (e) {
         setSaid(`That suggestion could not be answered: ${(e as Error).message}`)
         return null
@@ -466,7 +495,7 @@ export function usePaper(framed: boolean) {
         askAgain()
       }
     },
-    [askAgain, setPaper],
+    [askAgain, setPaper, setProposals],
   )
 
   /**
@@ -518,21 +547,23 @@ export function usePaper(framed: boolean) {
     }
   }, [askAgain])
 
-  const waiting = useRef<Proposal[]>([])
-  waiting.current = proposals
-
   const acceptAll = useCallback(async (): Promise<void> => {
     /* By id, from the list as it stood when the button was pressed: accepting
        one can drop another, and a suggestion that arrives mid-way was not what
        the person said yes to. */
-    const asked = waiting.current.filter((p) => !p.held && p.kind !== 'deleted').map((p) => p.id)
-    let left: Proposal[] = waiting.current
+    const list = waiting.current
+    const asked = list.filter((p) => !p.held && p.kind !== 'deleted').map((p) => p.id)
+    let left: Proposal[] = list
+    let changed = 0
     for (const id of asked) {
       if (!left.some((p) => p.id === id)) continue
-      const after = await answerOne(id, 'accept')
+      /* As they were when it was pressed, every one: a revision that comes while they are being taken is left. */
+      const after = await answerOne(id, 'accept', { seen: () => seenOf(list, id) })
       if (!after) return
-      left = after
+      if (after.changed) changed += 1
+      left = after.left
     }
+    if (changed) setSaid(`${changed === 1 ? 'One change was' : `${changed} changes were`} left: changed while the rest were being accepted. Look at ${changed === 1 ? 'it' : 'them'} again.`)
   }, [answerOne])
 
   /** Commit the paper to its own repository. The files are already written; this is the history. */

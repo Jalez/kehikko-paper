@@ -12,6 +12,7 @@ import { resetDigester, setTeller } from '../tell.ts'
 import { DeclinedList } from '../src/declined.tsx'
 import { TagWidget, type InlineSuggestion } from '../src/editor/source-editor.tsx'
 import type { Declined } from '../src/use-paper.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * Declining a suggestion with a reason: kept with the decision, readable by
@@ -96,7 +97,7 @@ const suggest = (find: string, replace: string, extra: Record<string, unknown> =
   tool('propose_edit', { project, epic: 'a-paper', file: 'main.tex', find, replace, why: 'Spelling.', ...extra }, place)
 const q = () => new URLSearchParams({ epic: 'a-paper', project })
 const decline = (id: string, reason?: unknown) =>
-  answer('POST', '/api/proposal', q(), { id, decision: 'reject', ...(reason === undefined ? {} : { reason }) }, TICKET)
+  answer('POST', '/api/proposal', q(), { id, decision: 'reject', seen: seenNow(project, 'a-paper'), ...(reason === undefined ? {} : { reason }) }, TICKET)
 const giveReason = (id: string, reason: unknown) =>
   answer('POST', '/api/review', q(), { action: 'decline-reason', id, reason }, TICKET)
 const declinedNow = () =>
@@ -146,7 +147,7 @@ describe('declining, kept with the decision', () => {
   test('only a declined suggestion takes a reason for declining', () => {
     const id = idOf(suggest('tpyo', 'typo'))
     expect(giveReason(id, 'Nope.')?.status).toBe(404)
-    answer('POST', '/api/proposal', q(), { id, decision: 'accept' }, TICKET)
+    answer('POST', '/api/proposal', q(), { id, decision: 'accept', seen: seenNow(project, 'a-paper') }, TICKET)
     expect(giveReason(id, 'Nope.')?.status).toBe(404)
   })
 
@@ -185,7 +186,7 @@ describe('declining, kept with the decision', () => {
 })
 
 describe('the agent that suggested it is told once, when the person has answered them all', () => {
-  const accept = (id: string) => answer('POST', '/api/proposal', q(), { id, decision: 'accept' }, TICKET)
+  const accept = (id: string) => answer('POST', '/api/proposal', q(), { id, decision: 'accept', seen: seenNow(project, 'a-paper') }, TICKET)
 
   test('answered all: one digest after the quiet while, to the token that came with propose_edit', () => {
     const a = idOf(suggest('tpyo', 'typo', {}, TOKEN))

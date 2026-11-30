@@ -705,6 +705,18 @@
   color: var(--gone);
   background: color-mix(in oklch, var(--gone) 10%, transparent);
 }
+/* What the agent suggests by now, under the author's own words for it. */
+.cm-sugg-newer {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.85em;
+}
+.cm-sugg-newer-text {
+  display: block;
+  white-space: pre-wrap;
+  padding-left: 0.4rem;
+  border-left: 2px solid var(--arrived);
+}
 /* Hidden is hidden, whatever the button's own display is. */
 .cm-sugg-answer[hidden],
 .cm-sugg-key[hidden] {

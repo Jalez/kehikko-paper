@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { forgetAllProposals, restartProposals } from '../proposals.ts'
 import { forgetReview, restartReview } from '../review.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * One passage, one review item, whatever tools the agent has.
@@ -69,7 +70,7 @@ const propose = (find: string, replace: string, why = 'Because.', extra: Record<
 type Item = { id: string; kind?: string; why: string; text: string; was_text: string; revisions?: number; alt?: string; by: string; held?: string }
 const items = (): Item[] => ((answer('GET', '/api/proposals', params(), null)?.body as { proposals: Item[] }).proposals)
 const idOf = (said: string) => said.match(/(?:Filed as|Revised) (\S+?)[ .]/)?.[1] ?? ''
-const decide = (id: string, decision: 'accept' | 'reject') => answer('POST', '/api/proposal', params(), { id, decision }, TICKET)
+const decide = (id: string, decision: 'accept' | 'reject') => answer('POST', '/api/proposal', params(), { id, decision, seen: seenNow(project, 'a-paper') }, TICKET)
 
 describe('the same filer says it again', () => {
   const FIND = 'The market sells students a thing about farms'

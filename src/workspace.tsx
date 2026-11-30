@@ -29,6 +29,7 @@ import { pdfIsOf } from './pdf/of.ts'
 import type { PdfMark, Preview } from './pdf/pdf-view.tsx'
 import { endOfPick, placeWord, wholeWords } from './pdf/words.ts'
 import { keyOf, received } from './pointed.ts'
+import { LOOK_AGAIN, relatedTo, seenOf, wordsOf } from '../latex/seen.ts'
 import { placement, position as positionOf, stepPlace, stopKeyOf, stopsOf, type Place } from './suggestions.ts'
 import type { InlineSuggestion } from './editor/source-editor.tsx'
 import { anchorWas, forgetAnchor, keptPlace, pdfWas, placeWas, rememberAnchor, rememberPdf, rememberPlace, rememberSaid, rememberSpot, saidWas, spotWas } from './remembered.ts'
@@ -181,10 +182,13 @@ export function Workspace({
      a save lands in a callback made before any of that. */
   const recompile = useRef<() => void>(() => void compile())
 
+  const ownLanded = useRef(false)
   const onLanded = useCallback(
     (landed: Landed) => {
       if (landed.paper) setPaper(landed.paper)
       if (Array.isArray(landed.proposals)) {
+        /* Words that are other than they were because of what was typed here are not news to the one who typed them. */
+        ownLanded.current = true
         setProposals(landed.proposals)
         /* A list taken from a save's answer: asked again in full, so the tag the page keeps is of what it holds (#70). */
         askAgain()
@@ -1388,14 +1392,19 @@ export function Workspace({
       return
     }
     if (applying.current) return
-    const fresh = proposals.filter((p) => (p.kind ?? 'staged') === 'staged' && !p.held && !seen.current.has(p.id))
+    /* Nor is one that would take with it what was left for a person: a newcomer to a group, or over the
+       words of something, that was already waiting. It waits with them. */
+    const leftFor = (p: Proposal) => relatedTo(proposals, p.id).some((one) => seen.current.has(one.id))
+    const fresh = proposals.filter((p) => (p.kind ?? 'staged') === 'staged' && !p.held && !seen.current.has(p.id) && !leftFor(p))
+    for (const p of proposals) if (!seen.current.has(p.id) && leftFor(p)) seen.current.add(p.id)
     if (!fresh.length) return
     applying.current = true
     void (async () => {
       try {
         for (const one of fresh) {
           seen.current.add(one.id)
-          await answerOne(one.id, 'accept')
+          /* The words as they arrived. One revised before it could be taken is left for the person. */
+          await answerOne(one.id, 'accept', { seen: () => seenOf(proposals, one.id) })
         }
       } finally {
         applying.current = false
@@ -1741,6 +1750,26 @@ export function Workspace({
       return next
     })
   }, [])
+  /* When each change's words last became others than they were drawn with, other than by typing here.
+     A press that follows at once was aimed at the words before: nobody reads and decides that fast. */
+  const drawnWords = useRef(new Map<string, { words: string; changed: number }>())
+  useLayoutEffect(() => {
+    const next = new Map<string, { words: string; changed: number }>()
+    for (const p of proposals) {
+      const words = wordsOf(p)
+      const had = drawnWords.current.get(p.id)
+      next.set(p.id, { words, changed: had && had.words !== words && !(ownLanded.current && p.kind === 'disk') ? Date.now() : (had?.changed ?? 0) })
+    }
+    ownLanded.current = false
+    drawnWords.current = next
+  }, [proposals])
+  const justChanged = (id: string) => Date.now() - (drawnWords.current.get(id)?.changed ?? 0) < JUST_CHANGED_MS
+  /* Show a change's new reading where it stands, disarmed, for the person to look at. */
+  const lookAt = (stop: { key: string; members: readonly Proposal[] }) => {
+    setArmed(null)
+    setNavigated((was) => (was?.key === stop.key ? was : { key: stop.key, id: stop.members[0]!.id }))
+    if (stop.members.some((m) => (m.kind ?? 'staged') === 'staged')) setProposedKeys((now) => new Set(now).add(stop.key))
+  }
   /* Answer a stop: the current one (header, keys) or the one whose tag was
      pressed. One path; `onKey` only says which stop it is. */
   const answerCurrent = useCallback(
@@ -1749,6 +1778,12 @@ export function Workspace({
       const wasArmed = armedNow.current !== null
       const stop = header ? currentStop : stopsNow.current.find((one) => one.key === onKey)
       if (!stop || (header && !currentId)) return
+      /* The words changed under the finger: the press was on the ones before. */
+      if (stop.ids.some(justChanged)) {
+        lookAt(stop)
+        setSaid(LOOK_AGAIN)
+        return
+      }
       const currentKey = stop.key
       const asked = header ? currentId! : stop.lead.id
       /* What the author typed into the proposed text of any member of this stop
@@ -1757,6 +1792,28 @@ export function Workspace({
       for (const m of stop.members) {
         const typed = drafts.current.get(m.id)
         if (!asFiled && typed !== undefined && typed !== (m.asked?.replace ?? m.text)) replaces[m.id] = typed
+      }
+      /* What is on the screen: the list as drawn; and, for a change that is in a file, the file's text
+         in the editor. Accepting saves that text first, so a change the author has typed in reads
+         otherwise after the save and is still what they had before them: as long as the file then
+         holds exactly the text that was on the screen. */
+      const list = proposalsNow.current
+      const screens = new Map([...source.docs].map(([name, held]) => [name, { text: held.text, hash: held.hash }]))
+      const seen = (now: readonly Proposal[]): Record<string, string> => {
+        const out = seenOf(list, asked)
+        for (const p of relatedTo(list, asked)) {
+          /* The list is ahead of the editor: its words are not in the text on the screen yet. */
+          const at = p.kind === 'disk' ? screens.get(p.file) : undefined
+          if (at && at.hash !== p.was) delete out[p.id]
+        }
+        for (const p of relatedTo(now, asked)) {
+          const held = source.docs.get(p.file)
+          if (p.kind !== 'disk' || !held || held.text !== held.saved || held.text !== screens.get(p.file)?.text || held.hash !== p.was) continue
+          const was = list.find((one) => one.id === p.id)
+          /* What it replaces is not in the editor: that has to be as it was listed. */
+          if (was && was.text === p.text) out[p.id] = wordsOf(p)
+        }
+        return out
       }
       const order = stopsNow.current.map((one) => one.key)
       if (decision === 'accept') accepted.current = true
@@ -1776,12 +1833,22 @@ export function Workspace({
           }
         }
       }
-      left ??= await answerOne(asked, decision, {
-        ...(decision === 'accept' && Object.keys(replaces).length ? { replaces } : {}),
-        ...(confirm ? { confirm } : {}),
-        ...(decision === 'reject' && reason ? { reason } : {}),
-      })
-      if (!left) return
+      if (left === null) {
+        const done = await answerOne(asked, decision, {
+          seen,
+          ...(decision === 'accept' && Object.keys(replaces).length ? { replaces } : {}),
+          ...(confirm ? { confirm } : {}),
+          ...(decision === 'reject' && reason ? { reason } : {}),
+        })
+        if (!done) return
+        /* Not taken: what is still waiting stays where it is, with what was typed in it. Where its words
+           are others now, they are shown. */
+        if (!done.ok && (done.changed || done.left.some((p) => stop.ids.includes(p.id)))) {
+          if (done.changed) lookAt(stop)
+          return
+        }
+        left = done.left
+      }
       for (const m of stop.members) drafts.current.delete(m.id)
       if (editingNow.current && stop.ids.includes(editingNow.current)) setEditing(null)
       const remain = stopsOf(left.filter((p) => p.held !== 'gone' && p.kind !== 'deleted'), listed)
@@ -2182,12 +2249,12 @@ export function Workspace({
       void wire.review({ action: 'jump', on: value === true })
     } else if (item === 'sg-stale') {
       void (async () => {
-        for (const one of outOfDate) await answerOne(one.id, 'reject')
+        for (const one of outOfDate) await answerOne(one.id, 'reject', { seen: () => seenOf(proposals, one.id) })
       })()
     } else if (item === 'sg-deleted-accept' || item === 'sg-deleted-restore') {
       const decision = item === 'sg-deleted-accept' ? 'accept' : 'reject'
       void (async () => {
-        for (const one of deletedFiles) await answerOne(one.id, decision)
+        for (const one of deletedFiles) await answerOne(one.id, decision, { seen: () => seenOf(proposals, one.id) })
       })()
     } else if (item === 'ac-undo') {
       const last = wire.facts.accepted[0]
@@ -2221,6 +2288,7 @@ export function Workspace({
     } else if (item === 'sg-reject') {
       void answerCurrent('reject')
     } else if (item === 'sg-all') {
+      if (proposals.some((p) => justChanged(p.id))) return LOOK_AGAIN
       accepted.current = true
       void acceptAll()
     } else if (item === 'sg-edit') {
@@ -2553,6 +2621,9 @@ interface AskedRects {
   rects: PageRect[]
 }
 const NO_RECTS: AskedRects = { of: null, rects: [] }
+
+/** How long after a change's words became others a press on it is taken to be about the words before. */
+const JUST_CHANGED_MS = 800
 
 /** How long a pick has to hold still before its files are compiled on their own: several ticks in a row are one selection. */
 const PICK_SETTLE_MS = 250
