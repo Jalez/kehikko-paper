@@ -419,7 +419,7 @@ export function ChangesPane(props: ChangesPaneProps) {
   return (
     <div ref={box} className="flex min-h-0 min-w-0 flex-1 flex-col text-[0.75rem]" role="region" aria-label="Changes" aria-busy={props.busy} data-changes data-kehikot-find-skip="" onKeyDown={onKeyDown}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b px-2 py-0.5 leading-snug">
-        <span role="status" className="min-w-0 font-medium" data-changes-count>
+        <span role="status" className={says !== null ? 'sr-only' : 'min-w-0 font-medium'} data-changes-count>
           {says ?? countsSaid(counts)}
         </span>
         {(shown.length > 1 || filter !== null) && (
