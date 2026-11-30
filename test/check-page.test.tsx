@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { LIMITS } from 'kehikot-module-protocol'
 
 import { compile } from '../compile/build.ts'
-import { checksOn } from '../compile/check.ts'
+import { checking, checksOn } from '../compile/check.ts'
 import { TICKET, answerAt, laterAt } from '../doors.ts'
 import type { Check, Proposal } from '../latex/propose.ts'
 import { standIn } from '../src/api.ts'
@@ -115,11 +115,13 @@ describe('beside the buttons', () => {
     expect(said(one.id).hidden).toBe(true)
     press('sg-next')
     await waitFor(() => expect(tag(one.id)!.querySelector('input[data-sugg-why]')).not.toBeNull())
+    at.hold()
     on()
     await hear()
     await waitFor(() => expect(said(one.id).textContent).toMatch(/^(Not checked yet|Checking) whether it compiles/))
     const field = tag(one.id)!.querySelector<HTMLInputElement>('input[data-sugg-why]')!
     act(() => { field.focus(); field.value = 'half a rea' })
+    at.letGo()
     await settled(one.id)
     const drawn = tag(one.id)
     await hear()
@@ -378,10 +380,16 @@ describe('Auto accept', () => {
     await settled(waiting.id)
     await open(waiting.id)
     await turnOn()
+    at.hold()
     const bad = propose(HEADING, CUT)
     const fine = propose('a tpyo', 'a typo')
+    await until(() => checking())
     await hear()
+    /* The page has heard of both, and of neither whether the paper compiles with it. */
+    await waitFor(() => expect([said(bad.id).textContent, said(fine.id).textContent].join(' ')).toMatch(/^Checking whether .*Not checked yet whether/))
+    await wait(30)
     expect(posted).toHaveLength(0)
+    at.letGo()
     await settled(bad.id, fine.id)
     await hear()
     await waitFor(() => expect(at.disk()).toContain('a typo'))

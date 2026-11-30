@@ -87,6 +87,8 @@ export interface ReviewFacts {
   jump: boolean
   /** While git is in the middle of a merge or the like: the sentence, and answering is refused. */
   readOnly: string | null
+  /** Suggestions kept on this machine that cannot be shown, in words: an empty list is then not "none waiting". */
+  unread: string | null
   /** What changes are compared with, in words; null before the first answer. */
   baseline: { mode: 'git' | 'snapshot'; says: string } | null
   /** The changes accepted lately that can still be cancelled, newest first. */
@@ -130,7 +132,7 @@ export interface Declined {
   from?: number
 }
 
-const NO_FACTS: ReviewFacts = { auto: false, jump: true, readOnly: null, baseline: null, accepted: [], untracked: [], declined: [], together: null, broke: null }
+const NO_FACTS: ReviewFacts = { auto: false, jump: true, readOnly: null, unread: null, baseline: null, accepted: [], untracked: [], declined: [], together: null, broke: null }
 
 function factsOf(body: Record<string, unknown>): ReviewFacts | null {
   if (typeof body.auto !== 'boolean') return null
@@ -138,6 +140,7 @@ function factsOf(body: Record<string, unknown>): ReviewFacts | null {
     auto: body.auto,
     jump: body.jump !== false,
     readOnly: typeof body.readOnly === 'string' ? body.readOnly : null,
+    unread: typeof body.unread === 'string' ? body.unread : null,
     baseline: (body.baseline as ReviewFacts['baseline']) ?? null,
     accepted: Array.isArray(body.accepted) ? (body.accepted as ReviewFacts['accepted']) : [],
     untracked: Array.isArray(body.untracked) ? (body.untracked as ReviewFacts['untracked']) : [],
@@ -572,6 +575,7 @@ export function usePaper(framed: boolean) {
     let left: Proposal[] = list
     let changed = 0
     let breaks = 0
+    let still = 0
     const batch = `all-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
     for (const id of asked) {
       if (!left.some((p) => p.id === id)) continue
@@ -580,10 +584,12 @@ export function usePaper(framed: boolean) {
       if (!after) return
       if (after.changed) changed += 1
       if (after.breaks !== null) breaks += 1
+      else if (!after.ok && !after.changed && after.left.some((p) => p.id === id)) still += 1
       left = after.left
     }
     if (changed) setSaid(`${changed === 1 ? 'One change was' : `${changed} changes were`} left: changed while the rest were being accepted. Look at ${changed === 1 ? 'it' : 'them'} again.`)
     else if (breaks) setSaid(`${breaks === 1 ? 'One change was' : `${breaks} changes were`} left: the paper would not compile with ${breaks === 1 ? 'it' : 'them'}.`)
+    else if (still) setSaid(`${still === 1 ? 'One change was' : `${still} changes were`} left: not accepted as the file now is. Look at ${still === 1 ? 'it' : 'them'} again.`)
   }, [answerOne])
 
   /** Commit the paper to its own repository. The files are already written; this is the history. */

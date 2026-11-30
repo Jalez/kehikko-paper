@@ -363,12 +363,21 @@ describe('one at a time, behind the person’s own, and free when it is known', 
 
   test('never two at once', async () => {
     on()
+    at.hold()
     const ids = ['said plainly', 'a tpyo', 'One point', 'Another point'].map((find, i) => propose(find, `${find}${i}`).id)
     let most = 0
     const runsNow = () => Number(execFileSync('/bin/sh', ['-c', `ls ${JSON.stringify(join(buildDir(at.paper), 'check'))} 2>/dev/null | wc -l`]).toString().trim())
-    await until(() => { most = Math.max(most, runsNow()); return ids.every((id) => checkOf(id)?.state === 'ok') })
+    /* While the first does not finish, and is asked after again and again, no other is begun. */
+    await until(() => at.runs().length > 0)
+    for (let i = 0; i < 20; i++) {
+      list()
+      await new Promise((done) => setTimeout(done, 15))
+    }
+    expect(at.runs()).toHaveLength(1)
+    at.letGo()
+    await until(() => { most = Math.max(most, runsNow()); return ids.every((id) => checkOf(id)?.state === 'ok') && list().together?.state === 'ok' && checking() === null })
     expect(most).toBeLessThanOrEqual(1)
-    /* Four, and all of them together; the paper as it is was not needed. */
+    /* Four, and all of them together, which is the last to be known; the paper as it is was not needed. */
     expect(at.runs()).toHaveLength(5)
   })
 

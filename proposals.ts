@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 
 import { rebase, relocate, type Proposal } from './latex/propose.ts'
-import { epicsWithState, paperState, readJson, removeState, writeJson } from './machine.ts'
+import { epicsWithState, paperState, readKept, removeState, writeJson } from './machine.ts'
 import { join } from 'node:path'
 import { onProjectLeft } from './stale.ts'
 
@@ -82,17 +82,30 @@ const SEP = '\0'
  * its token across a restart and the file proves nothing to a reader of it.
  * What no longer matches the paper is not dropped on the way back: it is
  * measured again like any other and shown as out of date (`remeasure`).
+ *
+ * Nor is what cannot be READ. Only a missing file is an empty one; half a file,
+ * one in a form a newer Paper writes, one that may not be opened is said
+ * (`storeTrouble`) and left exactly as it is, and while it is so nothing is
+ * filed or answered, since the next save would be written over it. A record in
+ * it that is not a suggestion as this version knows one is carried along
+ * (`aside`) and written back as it was.
  */
 const memory = new Map<string, Proposal[]>()
 const memoryOutcomes = new Map<string, Outcome[]>()
 const loaded = new Set<string>()
 const SEP_RE = /\0/
+/** What the file holds that this version has no use for, written back as it was: fields, and records that are not suggestions as it knows them. */
+const aside = new Map<string, { fields: Record<string, unknown>; pending: unknown[]; outcomes: unknown[] }>()
+
+/** The form of `suggestions.json` this program reads and writes. Fields are added to a record without changing it. */
+const STORE_VERSION = 1
 
 /* The folder left (renamed, moved away, or now another project's): what is held under its path goes. Memory only: the file is filed by the project's id and is read again under the path it has now. */
 onProjectLeft((project) => {
   const prefix = `${project}${SEP}`
   for (const held of [memory, memoryOutcomes]) for (const key of [...held.keys()]) if (key.startsWith(prefix)) held.delete(key)
   for (const key of [...loaded]) if (key.startsWith(prefix)) loaded.delete(key)
+  for (const key of [...aside.keys()]) if (key.startsWith(prefix)) aside.delete(key)
 })
 
 function fileOf(at: string): string {
@@ -100,28 +113,90 @@ function fileOf(at: string): string {
   return join(paperState(project, epic), 'suggestions.json')
 }
 
+type Stored = { version: number; pending: unknown[]; outcomes?: unknown[] }
+
+/** The file as it is now: what it holds, that there is none, or why it cannot be read. Only a missing file is an empty one. */
+function look(at: string): { at: 'missing' } | { at: 'unreadable'; why: string } | { at: 'read'; kept: Stored } {
+  const found = readKept(fileOf(at))
+  if (found.at !== 'read') return found
+  const kept = found.value as Partial<Stored> | null
+  if (!kept || typeof kept !== 'object' || Array.isArray(kept)) return { at: 'unreadable', why: 'it does not hold suggestions' }
+  if (kept.version !== STORE_VERSION) {
+    const newer = typeof kept.version === 'number' && kept.version > STORE_VERSION
+    return {
+      at: 'unreadable',
+      why: newer
+        ? `a newer version of Paper wrote it (form ${kept.version}, and this one reads form ${STORE_VERSION}): update Paper`
+        : `it does not say it is in form ${STORE_VERSION}, the one this version of Paper reads`,
+    }
+  }
+  if (!Array.isArray(kept.pending) || (kept.outcomes !== undefined && !Array.isArray(kept.outcomes))) {
+    return { at: 'unreadable', why: 'it does not hold a list of suggestions' }
+  }
+  return { at: 'read', kept: kept as Stored }
+}
+
+const isProposal = (p: unknown): p is Proposal => {
+  const one = p as Partial<Proposal> | null
+  return Boolean(one) && typeof one === 'object' && typeof one?.id === 'string' && typeof one.file === 'string' && typeof one.text === 'string'
+}
+const isOutcome = (o: unknown): o is Outcome => Boolean(o) && typeof o === 'object' && typeof (o as Outcome).id === 'string'
+
 function load(at: string): void {
   if (loaded.has(at)) return
+  const found = look(at)
+  /* Not loaded, so asked again next time: a file that was put right is read without a restart. */
+  if (found.at === 'unreadable') return
   loaded.add(at)
-  const kept = readJson<{ pending?: unknown; outcomes?: unknown }>(fileOf(at))
-  if (!kept) return
-  if (Array.isArray(kept.pending)) {
-    const list = (kept.pending as Proposal[])
-      .filter((p) => p && typeof p.id === 'string' && typeof p.file === 'string' && typeof p.text === 'string')
-    if (list.length) memory.set(at, list)
-  }
-  if (Array.isArray(kept.outcomes)) memoryOutcomes.set(at, (kept.outcomes as Outcome[]).slice(-MAX_OUTCOMES))
+  if (found.at === 'missing') return
+  const { pending: every, outcomes: became = [], ...fields } = found.kept
+  const list = every.filter(isProposal)
+  if (list.length) memory.set(at, list)
+  const known = became.filter(isOutcome)
+  if (known.length) memoryOutcomes.set(at, known.slice(-MAX_OUTCOMES))
+  aside.set(at, { fields, pending: every.filter((p) => !isProposal(p)), outcomes: became.filter((o) => !isOutcome(o)) })
 }
 
 function save(at: string): void {
-  const pendingNow = memory.get(at) ?? []
-  const outcomesNow = memoryOutcomes.get(at) ?? []
   const path = fileOf(at)
+  /* Never over what cannot be read, also when it became so after it was loaded: what is held here stays in memory. */
+  if (look(at).at === 'unreadable') return
+  const other = aside.get(at)
+  const pendingNow = [...(memory.get(at) ?? []), ...(other?.pending ?? [])]
+  const outcomesNow = [...(memoryOutcomes.get(at) ?? []), ...(other?.outcomes ?? [])]
   if (!pendingNow.length && !outcomesNow.length) {
     removeState(path)
     return
   }
-  writeJson(path, { version: 1, pending: pendingNow, outcomes: outcomesNow })
+  writeJson(path, { ...other?.fields, version: STORE_VERSION, pending: pendingNow, outcomes: outcomesNow })
+}
+
+/**
+ * Why the suggestions of a paper cannot be read or kept just now, in words for
+ * a person and an agent alike; null when they can.
+ *
+ * Asked of the disk each time. While it answers, nothing is filed, revised,
+ * withdrawn or answered: each of those would end in a file this process cannot
+ * read being replaced by what little it knows (#90).
+ */
+export function storeTrouble(project: string, epic: string): string | null {
+  const found = look(key(project, epic))
+  if (found.at !== 'unreadable') return null
+  return `The suggestions kept on this machine for this paper cannot be read: ${found.why}. Nothing is suggested or answered here until they can be. They are left as they are in ${fileOf(key(project, epic))}`
+}
+
+/** How many of a paper's kept suggestions are not ones this version can show. They are kept as they are. */
+export function setAside(project: string, epic: string): number {
+  load(key(project, epic))
+  return aside.get(key(project, epic))?.pending.length ?? 0
+}
+
+/** What a reader of the list is told of what is not in it: the whole file, or some of it. */
+export function notShown(project: string, epic: string): string | null {
+  const trouble = storeTrouble(project, epic)
+  if (trouble) return trouble
+  const n = setAside(project, epic)
+  return n ? `${n === 1 ? 'One suggestion' : `${n} suggestions`} kept here cannot be shown by this version of Paper. ${n === 1 ? 'It is' : 'They are'} kept as ${n === 1 ? 'it is' : 'they are'}.` : null
 }
 
 const pending = {
@@ -131,11 +206,13 @@ const pending = {
   },
   set(at: string, list: Proposal[]): void {
     load(at)
+    if (!loaded.has(at)) return
     memory.set(at, list)
     save(at)
   },
   delete(at: string): void {
     load(at)
+    if (!loaded.has(at)) return
     memory.delete(at)
     save(at)
   },
@@ -245,6 +322,7 @@ const outcomes = {
   },
   set(at: string, list: Outcome[]): void {
     load(at)
+    if (!loaded.has(at)) return
     memoryOutcomes.set(at, list)
     save(at)
   },
@@ -288,6 +366,8 @@ export function setDeclinedReason(
   reason: string,
 ): { ok: true; changed: Outcome[] } | { ok: false; why: string } {
   const at = key(project, epic)
+  const trouble = storeTrouble(project, epic)
+  if (trouble) return { ok: false, why: trouble }
   const list = outcomes.get(at) ?? []
   const one = list.find((o) => o.id === id)
   if (!one) return { ok: false, why: 'There is no answered suggestion by that name on this paper any more.' }
@@ -518,7 +598,7 @@ export function reviseByFiler(
   const at = key(project, epic)
   const held = pending.get(at) ?? []
   const current = held.find((p) => p.id === id)
-  if (!current) return null
+  if (!current || storeTrouble(project, epic)) return null
   const { held: _out, ...rest } = current
   const kept: Proposal = {
     ...rest,
@@ -557,6 +637,11 @@ export function ownership(
                 : 'dropped because the text it was about changed'
       return { why: `That suggestion was ${how}, so it can no longer be changed. File a new one if it still matters.` }
     }
+    /* It may be among the ones that cannot be read: not "there is none". */
+    for (const epic of epicsWithState(project)) {
+      const trouble = storeTrouble(project, epic)
+      if (trouble) return { why: `The suggestion named may be one that cannot be read. ${trouble}` }
+    }
     return {
       why:
         'There is no pending suggestion with that id in this project. It may be on another project, or this server '
@@ -570,6 +655,8 @@ export function ownership(
         + 'for it. Only the agent that filed a suggestion can revise or withdraw it, and only while it is pending.',
     }
   }
+  const trouble = storeTrouble(project, found.epic)
+  if (trouble) return { why: trouble }
   return found
 }
 
@@ -606,18 +693,22 @@ export function keep(
   proposal: Omit<Proposal, 'id' | 'at'>,
 ): { ok: true; proposal: Proposal } | { ok: false; why: string } {
   const at = key(project, epic)
+  const trouble = storeTrouble(project, epic)
+  if (trouble) return { ok: false, why: trouble }
   const held = pending.get(at) ?? []
   const filed: Proposal = { ...proposal, id: randomUUID(), at: Date.now() }
   pending.set(at, [...held, filed])
   return { ok: true, proposal: filed }
 }
 
-/** The author wrote (or changed) the reason beside a pending suggestion. */
-export function setWhy(project: string, epic: string, id: string, why: string): void {
+/** The author wrote (or changed) the reason beside a pending suggestion. Answers why it could not be kept, or null. */
+export function setWhy(project: string, epic: string, id: string, why: string): string | null {
   const at = key(project, epic)
+  const trouble = storeTrouble(project, epic)
+  if (trouble) return trouble
   const held = pending.get(at)
-  if (!held) return
-  pending.set(at, held.map((p) => (p.id === id ? { ...p, why } : p)))
+  if (held) pending.set(at, held.map((p) => (p.id === id ? { ...p, why } : p)))
+  return null
 }
 
 /** Forget one, whether it was accepted, rejected or refused. */
@@ -700,7 +791,7 @@ export function rebaseAll(
  * `current` is asked for a file's hash and source only when a proposal on
  * that file is stale, so a list whose hashes all match costs no file reads at
  * all; a file it answers `null` about — gone, unreadable, no longer named by
- * the paper — drops every proposal on it.
+ * the paper — holds every proposal on it as `gone`, until it is back.
  *
  * Answers the ones that did not survive, with the file each was about, so the
  * caller can say so in words rather than letting a suggestion vanish from a
@@ -729,11 +820,17 @@ export function remeasure(
       } else kept.push(proposal)
       continue
     }
-    if (file.hash === proposal.was) {
+    /* A hash that fits says the place was measured against this text. One that is nowhere was not
+       measured against any: its file may have been away, and be back just as it was. */
+    if (file.hash === proposal.was && proposal.held !== 'gone') {
       kept.push(proposal)
       continue
     }
     const again = relocate(proposal, file.source, file.hash)
+    if (again.held === 'gone' && file.hash === proposal.was) {
+      kept.push(proposal)
+      continue
+    }
     changed = true
     if (again.held && again.held !== proposal.held) {
       lost.push({
@@ -777,6 +874,7 @@ export function forgetAllProposals(): void {
   memory.clear()
   memoryOutcomes.clear()
   loaded.clear()
+  aside.clear()
   filers.clear()
 }
 
@@ -788,5 +886,6 @@ export function restartProposals(): void {
   memory.clear()
   memoryOutcomes.clear()
   loaded.clear()
+  aside.clear()
   filers.clear()
 }

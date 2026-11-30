@@ -7,7 +7,7 @@ import { standIn } from '../src/api.ts'
 import { App } from '../src/app.tsx'
 import { SourceEditor } from '../src/editor/source-editor.tsx'
 import type { PreviewProps } from '../src/pdf/pdf-view.tsx'
-import { placesOf, position, stepPlace, stopsOf } from '../src/suggestions.ts'
+import { groupMembers, placesOf, position, stepInGroup, stepPlace, stopsOf } from '../src/suggestions.ts'
 import { press, row } from './menu.ts'
 
 /**
@@ -175,6 +175,27 @@ describe('a group', () => {
     await waitFor(() => expect(row('sg-next')!.textContent).toContain('2 of 3 places'))
     press('sg-prev')
     await waitFor(() => expect(row('sg-next')!.textContent).toContain('1 of 3 places'))
+  })
+
+  test('one of whose places somebody else suggested other words for is still counted whole, at every place', async () => {
+    const [p1, p2, p3] = group()
+    proposals = [p1!, { ...p2!, alt: 'v' }, p3!, suggest('other', 'The secnd place', 'The 2nd place', { alt: 'v', at: 2 })]
+    await open(3)
+    for (const [n, id] of ['p1', 'p2', 'p3'].entries()) await waitFor(() => expect(note(id)).toContain(`3 changes · place ${n + 1} of 3`))
+    expect(note('p2')).toContain('2 versions of these words')
+    act(() => tag('p1')!.querySelector<HTMLElement>('[data-sugg-place="next"]')!.click())
+    await waitFor(() => expect(row('sg-next')!.textContent).toContain('place 2 of 3'))
+    await settle()
+    act(() => tag('p2')!.querySelector<HTMLElement>('[data-sugg-place="next"]')!.click())
+    await waitFor(() => expect(row('sg-next')!.textContent).toContain('place 3 of 3'))
+    await settle()
+    /* Where the other version is the one shown, going to the group's place shows the group's. */
+    act(() => tag('p2')!.querySelector<HTMLElement>('[data-sugg-version]')!.click())
+    await waitFor(() => expect(tag('other')).not.toBeNull())
+    expect(note('other')).not.toContain('place')
+    act(() => tag('p3')!.querySelector<HTMLElement>('[data-sugg-place="prev"]')!.click())
+    await waitFor(() => expect(tag('p2')).not.toBeNull())
+    await waitFor(() => expect(note('p2')).toContain('place 2 of 3'))
   })
 
   test('a suggestion on its own has no place to step to', async () => {
@@ -443,5 +464,29 @@ describe('places', () => {
     expect(position([stops[1]!], 'g:g', 'g1')).toBe('1 of 2 places')
     expect(position([stops[2]!], 'a:v', 'v1')).toBe('1 of 1')
     expect(position(stops, 'nope', 'a')).toBeNull()
+  })
+  /* The member's stop is the versions' one, so the group's own is left with the others: two stops of one answer. */
+  describe('a group of three, whose second place somebody else suggested other words for', () => {
+    const tied = stopsOf([p('g1', 10, { group: 'g' }), p('g2', 30, { group: 'g', alt: 'v', at: 30 }), p('other', 30, { alt: 'v', at: 31 }), p('g3', 50, { group: 'g' })], ['main.tex'])
+    const of = (id: string) => tied.flatMap((s) => s.members).find((m) => m.id === id)!
+    test('is three places, at each of them', () => {
+      for (const id of ['g1', 'g2', 'g3']) expect(groupMembers(tied, of(id)).map((m) => m.id)).toEqual(['g1', 'g2', 'g3'])
+      expect(groupMembers(tied, of('other')).map((m) => m.id)).toEqual(['other'])
+    })
+    test('and says so', () => {
+      expect(position(tied, 'g:g', 'g1')).toBe('1 of 2 · place 1 of 3')
+      expect(position(tied, 'a:v', 'g2')).toBe('2 of 2 · place 2 of 3')
+      expect(position(tied, 'g:g', 'g3')).toBe('1 of 2 · place 3 of 3')
+      expect(position(tied, 'a:v', 'other')).toBe('2 of 2')
+    })
+    test('and its arrows go through all three', () => {
+      const to = (id: string, by: 1 | -1) => { const at = stepInGroup(tied, id, by); return at && [at.stop.key, at.member.id] }
+      expect(to('g1', 1)).toEqual(['a:v', 'g2'])
+      expect(to('g2', 1)).toEqual(['g:g', 'g3'])
+      expect(to('g3', 1)).toEqual(['g:g', 'g1'])
+      expect(to('g1', -1)).toEqual(['g:g', 'g3'])
+      expect(to('other', 1)).toBeNull()
+      expect(to('nobody', 1)).toBeNull()
+    })
   })
 })
