@@ -222,8 +222,8 @@ describe('groups', () => {
     const r = decide(a.id, 'accept')
     expect(disk()).toBe(before)
     expect(r?.status).not.toBe(200)
-    expect(list().filter((p) => p.group === 'g')).toHaveLength(0)
-    void b
+    /* All of it is kept, the one that cannot be found as out of date. */
+    expect(list().filter((p) => p.group === 'g').map((p) => [p.id, p.held])).toEqual([[a.id, undefined], [b.id, 'gone']])
   })
 
   test('a plain accept that rewrites a member’s words leaves the group out of date, and it can still be cancelled whole', () => {

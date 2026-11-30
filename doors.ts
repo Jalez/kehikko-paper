@@ -47,6 +47,7 @@ import {
   keep,
   lostBecause,
   mintToken,
+  notShown,
   outcomesFor,
   overlaps,
   pendingFor,
@@ -57,6 +58,7 @@ import {
   reviseOne,
   setWhy,
   settle,
+  storeTrouble,
   withdraw,
   findInProject,
 } from './proposals.ts'
@@ -1135,7 +1137,8 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         .filter((a) => a.by === 'auto')
         .slice(0, 5)
         .map((a) => `accepted-${a.n}\t${a.file}\tstate: accepted automatically`)
-      if (!held.length) return [gone || 'Nothing is waiting on that paper.', ...recent, ...auto].join('\n')
+      const unread = notShown(named.project, epic)
+      if (!held.length) return [...(unread ? [unread] : []), ...(gone ? [gone] : unread ? [] : ['Nothing is waiting on that paper.']), ...recent, ...auto].join('\n')
       /* The reading order a person walks them in: the paper's files as the
          paper names them, then position in the file; a group is one stop. */
       const reading = readPaper(epic, named.project)
@@ -1166,7 +1169,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         if (kind !== 'staged' || !p.asked) return line
         return [line, `  find: ${JSON.stringify(p.asked.find)}`, `  replace: ${JSON.stringify(p.asked.replace)}`].join('\n')
       })
-      return [...(gone ? [gone] : []), ...lines, ...recent, ...auto].join('\n')
+      return [...(unread ? [unread] : []), ...(gone ? [gone] : []), ...lines, ...recent, ...auto].join('\n')
     },
   },
 
@@ -1245,6 +1248,14 @@ function lostByFolding(
   return lostBetween(passage, earlier.toString(), later, source.slice(0, start) + source.slice(end))
 }
 
+/** Which one, and what is the matter with it: the start of what it quoted, and how that stands in the file. */
+function outOfDateSaid(p: Proposal): string {
+  const words = (p.asked?.find ?? p.was_text).replace(/\s+/g, ' ').trim()
+  const how =
+    p.held === 'changed' ? 'part of it was rewritten' : p.held === 'ambiguous' ? 'it is in the file more than once' : 'it is not in the file any more'
+  return `\u201c${words.length > 60 ? `${words.slice(0, 59)}\u2026` : words}\u201d in ${p.file} (${how})`
+}
+
 /**
  * The pending list, measured against the disk before it is read.
  *
@@ -1261,10 +1272,10 @@ function lostByFolding(
  * A read that changes what this process holds is a thing worth pausing on,
  * and it is admitted because what changed is not a record but a MEASUREMENT.
  * Nothing on the disk moves; a suggestion that was already un-acceptable
- * becomes acceptable again where the quoted text still is, and is dropped
+ * becomes acceptable again where the quoted text still is, and is held as out of date
  * where it is not. Deferring that to a write door would leave the list wrong
  * for exactly as long as nobody pressed anything, which is the whole time a
- * person spends reading. What it answers is the ones dropped, for the caller
+ * person spends reading. What it answers is the ones held, for the caller
  * to say out loud.
  */
 function settled(project: string, epic: string): { file: string; why: string }[] {
@@ -1468,6 +1479,8 @@ function reviewFacts(review: Review | null, project: string, epic: string): Reco
     auto: review?.auto ?? false,
     jump: review?.jump ?? true,
     readOnly: review?.readOnly ?? null,
+    /* What is kept and cannot be shown: never an empty list that looks like "none waiting" (#90). */
+    unread: notShown(project, epic),
     baseline: review ? { mode: review.mode, says: review.baseline } : null,
     accepted: (review?.accepted ?? []).map((a) => ({ n: a.n, file: a.file, old: a.old.slice(0, 200), new: a.new.slice(0, 200), why: a.why, at: a.at, by: a.by, kind: a.kind })),
     untracked: review?.untracked ?? [],
@@ -1793,7 +1806,7 @@ export function answerAt(
     }
     /* Every pending suggestion was measured against the file as it was. They
        are looked for again by their own words — see `settled` — and the ones
-       whose words this save rewrote are dropped, with a sentence saying so. */
+       whose words this save rewrote are kept out of date, with a sentence saying so. */
     const said = lostBecause(settled(project, epic))
     /* A chapter that now pulls in another file has another document: what this
        module holds for the parts is published again, and the page is told when
@@ -1974,6 +1987,34 @@ export function answerAt(
       }
     }
 
+    /* What became of a suggestion could not be kept: it would come back once the file could be read, decided already. */
+    const trouble = related.some((p) => (p.kind ?? 'staged') === 'staged') ? storeTrouble(project, epic) : null
+    if (trouble && (decision === 'accept' || decision === 'reject')) {
+      const all = everything(project, epic)
+      return { status: 409, body: { ok: false, error: `Nothing was answered. ${trouble}`, proposals: all.proposals, ...reviewFacts(all.review, project, epic) } }
+    }
+
+    /*
+     * An answer the disk did not fit: nothing was written, and nothing is lost by it. The suggestions
+     * are measured against the text as it is now, which finds each where its words are, and the ones
+     * that cannot be are kept as out of date and named (#90). They used to be dropped here, in words
+     * nobody could look up afterwards. It is not accepted on this press either: the person has not
+     * seen it where it now sits.
+     */
+    const leftWaiting = (ids: readonly string[], status: number, why: string, stale: boolean, edited = false): Reply => {
+      settled(project, epic)
+      const all = everything(project, epic)
+      const now = all.proposals.filter((p) => ids.includes(p.id))
+      const out = now.filter((p) => p.held)
+      const one = ids.length === 1
+      const said = out.length
+        ? `Nothing was accepted. ${out.length === 1 ? 'A suggestion' : `${out.length} suggestions`} could not be found in the text as it is now and ${out.length === 1 ? 'is' : 'are'} out of date: ${out.map(outOfDateSaid).join('; ')}. ${out.length === 1 ? 'It is' : 'They are'} kept and listed, and can be cancelled.`
+        : stale
+          ? `The file changed on disk since this page read it. Nothing was accepted; the suggestion${one ? ' now sits' : 's now sit'} on the text as it is${edited ? ', and your edit is still here to accept again' : ': look at it, and accept it again'}.`
+          : `${why} Nothing was accepted, and the suggestion${one ? ' is' : 's are'} still waiting.`
+      return { status, body: { ok: false, error: said, stale, paper: readPaper(epic, project), proposals: all.proposals, ...reviewFacts(all.review, project, epic) } }
+    }
+
     /* A change found in the files themselves, not a staged suggestion: accepting
        it moves the baseline (in git, stages it) and cancelling puts the
        baseline's text back. See `review.ts`. */
@@ -2014,7 +2055,7 @@ export function answerAt(
       const all = everything(project, epic)
       return {
         status: 404,
-        body: { ok: false, changed: true, error: 'There is no suggestion by that name waiting here.', proposals: all.proposals, ...reviewFacts(all.review, project, epic) },
+        body: { ok: false, changed: true, error: ['There is no suggestion by that name waiting here.', storeTrouble(project, epic)].filter(Boolean).join(' '), proposals: all.proposals, ...reviewFacts(all.review, project, epic) },
       }
     }
 
@@ -2072,23 +2113,12 @@ export function answerAt(
     if (adjusted) {
       /* Measured against the disk FIRST, so the author's words are laid over
          the text as it is now — or refused in words, with nothing accepted. */
-      const lostNow = lostBecause(settled(project, epic))
+      settled(project, epic)
       const again = proposalById(project, epic, id)
-      if (!again) {
-        return {
-          status: 409,
-          body: {
-            ok: false,
-            error:
-              (lostNow || 'The text this suggestion was about is no longer in the file, so it was dropped.')
-              + ' Nothing was accepted.',
-            stale: true,
-            paper: readPaper(epic, project),
-            proposals: listOf(project, epic),
-          },
-        }
-      }
+      if (!again) return notThere()
       members = groupOf(project, epic, again)
+      /* Any of them, not only the one that was written in: where the others were drawn is a guess now. */
+      if (members.some((m) => m.held)) return leftWaiting(members.map((m) => m.id), 409, '', true, true)
       was = again.was
       const source = readSource(epic, again.file, project)
       for (const m of members) {
@@ -2105,10 +2135,7 @@ export function answerAt(
     }
     const edits = members.map((m) => ranges.get(m.id) ?? { from: m.from, to: m.to, text: m.text })
     const stamps = new Set(members.map((m) => `${m.file}\0${m.was}`))
-    if (stamps.size !== 1) {
-      for (const m of members) settle(project, epic, m.id, 'dropped')
-      return bad('The suggestions in this group no longer describe the same version of one file, so none of them was applied.', 409)
-    }
+    if (stamps.size !== 1) return leftWaiting(members.map((m) => m.id), 409, '', true, adjusted)
     const lead = members.find((m) => m.id === id) ?? members[0]!
 
     /* Known to stop the paper compiling, of exactly what would be written (#90): not on the first press.
@@ -2133,41 +2160,12 @@ export function answerAt(
         : writeRanges(epic, { file: lead.file, was, edits }, project)
     if (!written.ok) {
       /*
-       * A refused suggestion is dropped rather than left greyed out on the page.
-       *
-       * The alternative was considered: keep it, mark it stale, let the reader
-       * see that it existed. It is refused because a suggestion that cannot be
-       * applied is not a decision anybody can still make — pressing Accept on
-       * it will refuse again, identically, for as long as it sits there. The
-       * reason travels back to the reader in this same answer, and the agent
-       * learns of it by `list_proposals` finding it gone.
-       *
-       * An ADJUSTED accept is the exception: the author's typed words would be
-       * lost with it. The list is measured against the disk instead, which
-       * re-finds the quoted text where it still is and drops the suggestion only
-       * where it is not, and the answer says which — nothing is accepted.
+       * A refused suggestion stays, and is measured again. It used to be dropped, on the argument that
+       * one which cannot be applied is not a decision anybody can make; but most that were refused
+       * here COULD be, a moment later, against the file as it then was, and the ones that could not
+       * went without being listed anywhere. See `leftWaiting`.
        */
-      let said = ''
-      if (adjusted && written.stale) {
-        said = lostBecause(settled(project, epic))
-        if (!proposalById(project, epic, id)) {
-          said = said || 'The text this suggestion was about is no longer in the file, so it was dropped.'
-        } else {
-          said = 'The file changed on disk since this page read it. Nothing was accepted; the suggestion now sits on the text as it is, and your edit is still here to accept again.'
-        }
-      } else {
-        for (const m of members) settle(project, epic, m.id, 'dropped')
-      }
-      return {
-        status: written.stale ? 409 : 400,
-        body: {
-          ok: false,
-          error: said || written.why,
-          stale: written.stale,
-          paper: readPaper(epic, project),
-          proposals: listOf(project, epic),
-        },
-      }
+      return leftWaiting(members.map((m) => m.id), written.stale ? 409 : 400, written.why, written.stale, adjusted)
     }
     if (bytesBefore) {
       noteAccept(project, epic, {
@@ -2261,7 +2259,8 @@ export function answerAt(
       const staged = proposalById(project, epic, id)
       if (staged) {
         const found = findInProject(project, id)
-        if (found) setWhy(project, found.epic, id, why)
+        const refused = found ? setWhy(project, found.epic, id, why) : null
+        if (refused) return bad(refused, 409)
       } else if (!setReason(ctx, id, why)) {
         return bad('There is no change by that name waiting here.', 404)
       }

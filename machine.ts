@@ -26,8 +26,10 @@ import { touched } from './news.ts'
  * one beside its scratch registry without doing anything else.
  *
  * Every write is to a temporary file and a rename, so a crash never leaves half
- * a file, and a file that is missing or cannot be read is an empty state: losing
- * it costs a person a suggestion to file again, never a paper.
+ * a file, and a file that is missing is an empty state. The suggestions are
+ * the exception to "or cannot be read": somebody's unanswered work is in there,
+ * so a file of them that cannot be read is said and left alone (`readKept`,
+ * `proposals.ts`), never taken for empty and written over.
  */
 export function stateRoot(env: Record<string, string | undefined> = process.env): string {
   return env.PAPER_STATE_DIR || join(dirname(registryDir(env)), 'module-state', moduleFolder(ID))
@@ -104,6 +106,28 @@ export function readJson<T>(path: string): T | null {
     return JSON.parse(readFileSync(path, 'utf8')) as T
   } catch {
     return null
+  }
+}
+
+/**
+ * What a kept file holds, told apart from there being none. `readJson` answers
+ * null for both, and whoever then writes has written over something it could
+ * not read: half a file, a newer program's, one this process may not open.
+ */
+export type Kept = { at: 'missing' } | { at: 'unreadable'; why: string } | { at: 'read'; value: unknown }
+
+export function readKept(path: string): Kept {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (e) {
+    const code = (e as { code?: string }).code ?? 'unknown'
+    return code === 'ENOENT' ? { at: 'missing' } : { at: 'unreadable', why: `the file could not be opened (${code})` }
+  }
+  try {
+    return { at: 'read', value: JSON.parse(text) as unknown }
+  } catch {
+    return { at: 'unreadable', why: 'it is not whole, or not JSON' }
   }
 }
 

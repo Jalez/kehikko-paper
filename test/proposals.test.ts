@@ -313,9 +313,10 @@ describe('a file that moved underneath', () => {
     expect(reply?.status).toBe(409)
     expect((reply?.body as { stale: boolean }).stale).toBe(true)
     expect(onDisk()).toBe(meddled)
-    /* And it is gone rather than left as an affordance that would refuse
-       forever. See the essay on the door. */
-    expect(pending()).toHaveLength(0)
+    /* And it is kept, where its words are now: it would not refuse forever, it applies (#90). */
+    expect(pending().map((p) => p.id)).toEqual([id])
+    expect(decide(id, 'accept')?.status).toBe(200)
+    expect(onDisk()).toBe(meddled.replace('tpyo', 'typo'))
   })
 })
 

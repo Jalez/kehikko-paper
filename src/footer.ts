@@ -50,7 +50,7 @@ export interface FooterState {
    * current one or null, and whether Next just found no more.
    */
   suggest: { stops: number; position: string | null; noMore: boolean }
-  /** What the changes are compared with, in words, or why they cannot be answered just now. */
+  /** What the changes are compared with, in words, or why they cannot be answered (or shown) just now. */
   baseline: string | null
   readOnly: boolean
   /** The changes accepted on this paper since it was opened, and how many of them automatically. */

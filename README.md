@@ -889,6 +889,14 @@ reasons, the accepted records, first-seen times; bounded: 40 accepted, 400
 reasons, 600 first-seen), and `baseline/` (the snapshots, only without git;
 files of the paper that are gone are pruned). `PAPER_STATE_DIR` moves it.
 
+**A `suggestions.json` that cannot be read is never written over.** Only a
+missing file is an empty one. Half a file, one this process may not open, or one
+in a form (`version`) other than 1, which a newer Paper may write, is left byte
+for byte as it is; the header, the footer and `list_proposals` say why instead of
+*none is waiting*, and until it can be read nothing is filed, revised, withdrawn
+or answered on that paper. Put right, it is read without a restart. A record, or
+a field, in it that this version does not know is carried along and written back.
+
 Keyed by the id, it survives the project folder being renamed or moved. The
 first time a project is seen with an id, the folder kept under the hash of its
 CURRENT path is moved to the id (epic by epic when the id already has some).
@@ -901,8 +909,10 @@ suggestion survives a restart of the module; one whose quoted text no longer
 matches is **never dropped**: found again where it moved, or marked *out of date*
 (*the text changed since this was suggested*: drawn at the nearest match with
 Accept held back), or — when nothing of it is left — listed in the header (*N out
-of date · cancel them*). A file over 4 MB is not part of a paper and is not
-tracked; the comparison says so.
+of date · cancel them*). Accept on text that changed underneath accepts
+nothing and measures the suggestion again: it is where its words are now, to be
+accepted there, or it is named and listed as out of date. A file over 4 MB
+is not part of a paper and is not tracked; the comparison says so.
 
 ### One passage, one review item
 

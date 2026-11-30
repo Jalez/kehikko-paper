@@ -76,6 +76,8 @@ export interface HeaderState {
     busy: boolean
     noMore?: boolean
     heard?: boolean
+    /** Suggestions are kept that cannot be shown: the sentence. Then none being listed is not none waiting. */
+    unread?: string | null
     /** The paper would not compile with the current one; `anyway` once Accept was pressed on it. */
     breaks?: boolean
     anyway?: boolean
@@ -268,7 +270,7 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
   if (state.suggest) {
     const q = state.suggest
     /* Until the page has heard its server's list, it does not know that none is waiting (#88). */
-    const none = q.heard === false ? 'Still asking whether a suggestion is waiting on this paper.' : 'No suggestion is waiting on this paper.'
+    const none = q.heard === false ? 'Still asking whether a suggestion is waiting on this paper.' : q.unread ? cut(q.unread, LIMITS.REASON) : 'No suggestion is waiting on this paper.'
     const noCurrent = 'Put the caret in a marked passage, or press Next suggestion, to choose which one.'
     const move = (id: string, label: string, icon: string, shortcut: string): HeaderItemInput =>
       ({
