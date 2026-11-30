@@ -29,8 +29,8 @@ import type { PieceId } from './compile/toolchain.ts'
 import { MAX_EDIT_BYTES, bytesOf } from './latex/edit.ts'
 import { plainText, spanOf } from './latex/parse.ts'
 import { changeSaid, lostBetween, type Lost } from './latex/kept.ts'
-import { propose, droppedBecause, refile } from './latex/propose.ts'
-import { LOOK_AGAIN, allSeen, relatedTo } from './latex/seen.ts'
+import { passageOf, propose, refile, runsTogether, standsIn, withRanges } from './latex/propose.ts'
+import { LOOK_AGAIN, allSeen, outOfDateBecause, relatedTo } from './latex/seen.ts'
 import { ID, MANIFEST, VERSION } from './manifest.ts'
 import { onProjectLeft, vouched } from './stale.ts'
 import { digestReasons } from './tell.ts'
@@ -45,14 +45,15 @@ import {
   type Outcome,
   groupOf,
   keep,
+  carryAll,
   lostBecause,
+  measured,
   mintToken,
   notShown,
   outcomesFor,
   overlaps,
   pendingFor,
   proposalById,
-  rebaseAll,
   remeasure,
   reviseByFiler,
   reviseOne,
@@ -66,6 +67,7 @@ import {
   MAIN,
   PAPERS_AT,
   filesOf,
+  hashOf,
   hashesOf,
   isEpic,
   keepsPapers,
@@ -879,6 +881,8 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         if (clash) {
           return `That change covers the same words as ${clash.id}, which is in group "${group}", so the group could never apply as a whole. Revise that one instead.`
         }
+        const run = runsTogether([...mates.map((p) => ({ ...p, passage: passageOf(p) })), { ...worked, passage: window }])
+        if (run) return runTogetherSaid(group, run)
       }
       const issued = mintToken()
       const filer = str(args.agent, 60) || 'an agent'
@@ -910,6 +914,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
           issued.hash,
         )
         if (revised) {
+          measured(revised, source)
           rememberFiler(revised.id, askingPlace)
           /* Others of its own over the same words are what this one supersedes. */
           for (const one of extra) settle(named.project, epic, one.id, 'withdrawn')
@@ -942,6 +947,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         ...(group ? { group } : {}),
       })
       if (!filed.ok) return filed.why
+      measured(filed.proposal, source)
       rememberFiler(filed.proposal.id, askingPlace)
       const lines = [
         `Filed as ${filed.proposal.id}. It is shown in the source where it sits, and nothing is written until the `
@@ -954,7 +960,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         lines.push(
           t.conflict
             ? `Overlaps ${t.id}: it covers some of the same words, so only one of the two can apply — accepting one drops the other. Both are pending; nothing was superseded. If ${t.id} is yours, revise_edit it instead.`
-            : `Shares a passage with ${t.id}: you quoted overlapping text, but the two change different words, so both can apply. If you meant this to replace ${t.id}, revise_edit it instead.`,
+            : `Shares a passage with ${t.id}: you quoted overlapping text, but the two change different words, so both are pending. Once one is accepted the other applies only where its whole quote is still in the file once; otherwise it is kept as out of date. If you meant this to replace ${t.id}, revise_edit it instead.`,
         )
       }
       lines.splice(1, 0, changeSaid(file, source, find, replace))
@@ -1026,6 +1032,10 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         if (source === null || !was) return { refuse: `${current.file} can no longer be read, so the suggestion cannot be measured.` }
         const worked = propose(source, current.asked.find, replace)
         if ('why' in worked) return { refuse: worked.why }
+        /* In the file once, and held back all the same: it stands in other words than were quoted. */
+        if (current.held) {
+          return { refuse: `The text it quotes is now part of other words in ${current.file}, so it cannot be put there. Withdraw it with withdraw_edit and file a new one, with find as the file reads now.` }
+        }
         const at = source.indexOf(current.asked.find)
         const outside = source.slice(0, at) + source.slice(at + current.asked.find.length)
         /* Any of it, however much comes in its place: the caller does not send find here, so this is the one
@@ -1038,6 +1048,10 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         if (mates.some((p) => p.from < worked.to && worked.from < p.to)) {
           return { refuse: 'That would cover the same words as another suggestion in its group, so the group could not apply as a whole.' }
         }
+        const run = mates.length
+          ? runsTogether([...mates.map((p) => ({ ...p, passage: passageOf(p) })), { ...worked, passage: passageOf({ ...worked, asked: { find: current.asked.find, replace } }) }])
+          : null
+        if (run) return { refuse: runTogetherSaid(current.group!, run) }
         return {
           ...current,
           from: worked.from,
@@ -1053,6 +1067,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       if (!made.ok) return made.why
       const asked = made.proposal.asked
       const source = asked ? readSource(epic, made.proposal.file, named.project) : null
+      if (source !== null) measured(made.proposal, source)
       return [
         `Revised ${made.proposal.id} (revision ${made.proposal.revisions}). It stays pending under the same id and `
           + 'the reader sees it marked as revised. Nothing is written until the person accepts it.',
@@ -1249,11 +1264,16 @@ function lostByFolding(
   return lostBetween(passage, earlier.toString(), later, source.slice(0, start) + source.slice(end))
 }
 
+/** Why two suggestions cannot be in one group: what they would write where they touch. */
+function runTogetherSaid(group: string, word: string): string {
+  return `That change and another in group "${group}" change words that touch, and one quotes words the other changes: accepted together they would write ${JSON.stringify(word)}. Make them one suggestion.`
+}
+
 /** Which one, and what is the matter with it: the start of what it quoted, and how that stands in the file. */
 function outOfDateSaid(p: Proposal): string {
   const words = (p.asked?.find ?? p.was_text).replace(/\s+/g, ' ').trim()
   const how =
-    p.held === 'changed' ? 'part of it was rewritten' : p.held === 'ambiguous' ? 'it is in the file more than once' : 'it is not in the file any more'
+    p.held === 'changed' ? (p.was_text === p.asked?.find ? 'a word it begins or ends with was changed' : 'part of it was rewritten') : p.held === 'ambiguous' ? 'it is in the file more than once' : 'it is not in the file any more'
   return `\u201c${words.length > 60 ? `${words.slice(0, 59)}\u2026` : words}\u201d in ${p.file} (${how})`
 }
 
@@ -1262,7 +1282,7 @@ function outOfDateSaid(p: Proposal): string {
  *
  * ## Why every reader of the list goes through this
  *
- * `rebaseAll` keeps the list right across writes this process makes. This is
+ * `carryAll` keeps the list right across writes this process makes. This is
  * the other half: a file rewritten by somebody else — an editor, a merge —
  * leaves every proposal on it carrying a hash the door will refuse, and the
  * only honest thing to hand a page or an agent is a list measured against the
@@ -1967,7 +1987,7 @@ export function answerAt(
          * can tie ten small suggestions to each other and to one beside them; accepting that one
          * must not take the ten with it. What is set aside is not the person's decision: it is kept
          * as superseded by the accepted change, never as declined by the author. The rest stay
-         * pending and are moved onto the file as it now is (`rebaseAll`).
+         * pending and are moved onto the file as it now is (`carryAll`).
          */
         const hit = answered.find((took) => members.some((member) => sameWords(member, took)))
         if (!hit) continue
@@ -2139,6 +2159,19 @@ export function answerAt(
     if (stamps.size !== 1) return leftWaiting(members.map((m) => m.id), 409, '', true, adjusted)
     const lead = members.find((m) => m.id === id) ?? members[0]!
 
+    /* The last look before anything is written, of every member and by its own words: the whole passage it quotes
+       stands where its change goes. A hash says the file is the one that was measured and not that this was; what
+       does not stand there is measured again, and not accepted on this press. */
+    const bytesBefore = sourceBytes(epic, lead.file, project)
+    if (bytesBefore && hashOf(bytesBefore) === was) {
+      const lies = members.filter((m) => !ranges.has(m.id) && !standsIn(m, bytesBefore))
+      if (lies.length) return leftWaiting(members.map((m) => m.id), 409, 'The text it quotes is not where it was: look at it again.', false, adjusted)
+    }
+    const run = runsTogether(members.map((m, i) => ({ ...edits[i]!, passage: passageOf(m) })))
+    if (run) {
+      return leftWaiting(members.map((m) => m.id), 409, `Two of these changes touch, and one quotes words the other changes: together they would write “${run}”. Decline them, or ask the agent to make them one.`, false, adjusted)
+    }
+
     /* Known to stop the paper compiling, of exactly what would be written (#90): not on the first press.
        `anyway` is the person's second, with that said. Every way of accepting comes through here. */
     if (body?.anyway !== true) {
@@ -2152,7 +2185,6 @@ export function answerAt(
       }
     }
 
-    const bytesBefore = sourceBytes(epic, lead.file, project)
     const keyBefore = textKey(project, epic)
     const beforeText = readSource(epic, lead.file, project)
     const written =
@@ -2212,19 +2244,16 @@ export function answerAt(
         })),
       )
     }
-    /* Latest range first, so the ranges still to be moved are above the one
-       just applied and keep their coordinates. */
-    let lost = 0
-    const applied = members.map((m, i) => ({ file: m.file, ...edits[i]! }))
-    for (const one of applied.sort((x, y) => y.from - x.from)) lost += rebaseAll(project, epic, one, written.hash)
+    /* The rest are moved onto the text that was just written, or looked for in it: see `carry`. */
+    const lost = bytesBefore ? carryAll(project, epic, { file: lead.file, was, edits, before: bytesBefore, after: withRanges(bytesBefore, edits) }, written.hash) : []
     return ok({
       ok: true,
       paper: readPaper(epic, project),
       proposals: listOf(project, epic),
-      /* Two sentences that can both be true — a suggestion was dropped by the
-         rebase AND the commit was refused — and the reader needs both. Joined
+      /* Two sentences that can both be true — a suggestion went out of date
+         AND the commit was refused — and the reader needs both. Joined
          rather than one overwriting the other. */
-      said: [adjusted ? 'Accepted with your changes.' : 'Accepted.', droppedBecause(lost)].filter((one) => one.length > 0).join(' '),
+      said: [adjusted ? 'Accepted with your changes.' : 'Accepted.', outOfDateBecause(lost.map(outOfDateSaid))].filter((one) => one.length > 0).join(' '),
     })
   }
 

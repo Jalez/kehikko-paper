@@ -992,7 +992,11 @@ matches is **never dropped**: found again where it moved, or marked *out of date
 Accept held back), or — when nothing of it is left — listed in the header (*N out
 of date · cancel them*). Accept on text that changed underneath accepts
 nothing and measures the suggestion again: it is where its words are now, to be
-accepted there, or it is named and listed as out of date. A file over 4 MB
+accepted there, or it is named and listed as out of date. An accept is such a
+change for the others: one that quotes words it changed, or words right beside
+them, is looked for again by its whole quote and stays only where that is in the
+file once and whole: "two agents want" is not whole in "two agents wanted". What
+is elsewhere moves by the change in length. A file over 4 MB
 is not part of a paper and is not tracked; the comparison says so.
 
 ### One passage, one review item

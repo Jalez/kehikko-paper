@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 
-import type { Check, Proposal } from '../latex/propose.ts'
+import { carry, passageOf, runsTogether, touchesPassage, type Check, type Proposal } from '../latex/propose.ts'
 import { touched } from '../news.ts'
 import { onProjectLeft } from '../stale.ts'
 import { MAIN, confine, hashOf, paperRoot, projectOf, shapeOf } from '../store.ts'
@@ -273,7 +273,8 @@ export function checksFor(
     if (one) mine.push({ ids: unit.ids, one })
     else for (const id of unit.ids) by.set(id, { state: 'none', says: 'Not checked whether it compiles: it could not be laid over the file as it is.' })
   }
-  /* All of them together, as Accept all takes them: in the list's order, and of those about the same words the first. */
+  /* All of them together, as Accept all takes them: in the list's order, of those about the same words the first,
+     and none that an earlier one leaves out of date. */
   let all: Asked | null = null
   const taken: Proposal[] = []
   const done = new Set<string>()
@@ -283,6 +284,8 @@ export function checksFor(
     const members = proposals.filter((one) => unit.ids.includes(one.id))
     done.add(unit.ids[0]!)
     if (members.some((m) => taken.some((t) => sameWords(m, t)))) continue
+    if (runsTogether(members.map((m) => ({ ...m, passage: passageOf(m) })))) continue
+    if (!stillWhole(at, members, taken.filter((t) => t.file === unit.file))) continue
     taken.push(...members)
   }
   if (done.size > 1) {
@@ -304,6 +307,17 @@ export function checksFor(
     for (const id of ids) by.set(id, check)
   }
   return { by, together: all ? said(all, 'all of them') : null }
+}
+
+/** Whether these could still be accepted, where they are, once those have been. */
+function stillWhole(at: Standing, members: readonly Proposal[], taken: readonly Proposal[]): boolean {
+  const before = taken.length ? bytesAt(at.root, taken[0]!.file) : null
+  if (!before) return true
+  const edits = taken.map((t) => ({ file: t.file, from: t.from, to: t.to, text: t.text }))
+  const touched = members.filter((m) => touchesPassage(m, { edits, before }))
+  if (!touched.length) return true
+  const after = spliced(before, edits)
+  return after !== null && touched.every((m) => !carry(m, { file: m.file, was: m.was, edits, before, after }, '').held)
 }
 
 /** What is known of one set of changes, as accepting them would make the paper. Null when nothing is. */
