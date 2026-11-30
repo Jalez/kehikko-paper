@@ -11,6 +11,7 @@ import { TICKET, answerAt as answer } from '../doors.ts'
 import { seenOf } from '../latex/seen.ts'
 import type { Check, Proposal } from '../latex/propose.ts'
 import { desk, until, type Desk } from './fake-engine.ts'
+import { filedAt } from './overlap-kit.ts'
 
 /**
  * Whether the paper compiles with a suggestion in it, before it is accepted (#90).
@@ -156,6 +157,17 @@ describe('what it is measured on', () => {
     expect(decide(first.id, 'accept').status).toBe(200)
     expect(decide(second.id, 'accept', { anyway: true }).status).toBe(409)
     expect(at.disk()).toContain('\\section{Design of a plan}')
+  }, 15000)
+
+  test('nor a group whose places would run together: it is not accepted either', async () => {
+    const a = propose('words about the study', 'things on the plan', { agent: 'a' })
+    const b = propose('about the study', 'about the studyed{', { agent: 'b' })
+    propose('a tpyo', 'a typo', { agent: 'c' })
+    filedAt(at.project, at.epic, (all) => all.map((p) => (p.id === a.id || p.id === b.id ? { ...p, group: 'g' } : p)))
+    on()
+    expect((await settled(a.id)).state).toBe('breaks')
+    expect(await until(() => list().together?.state === 'ok')).toBe(true)
+    expect(decide(a.id, 'accept', { anyway: true }).status).toBe(409)
   }, 15000)
 
   test('one that is only beside what an earlier one changes, and still whole, is in “all of them”', async () => {

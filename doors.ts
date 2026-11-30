@@ -46,7 +46,6 @@ import {
   groupOf,
   keep,
   carryAll,
-  doubt,
   lostBecause,
   measured,
   mintToken,
@@ -2166,10 +2165,7 @@ export function answerAt(
     const bytesBefore = sourceBytes(epic, lead.file, project)
     if (bytesBefore && hashOf(bytesBefore) === was) {
       const lies = members.filter((m) => !ranges.has(m.id) && !standsIn(m, bytesBefore))
-      if (lies.length) {
-        doubt(lies.map((m) => m.id))
-        return leftWaiting(members.map((m) => m.id), 409, 'The text it quotes is not where it was: look at it again.', false, adjusted)
-      }
+      if (lies.length) return leftWaiting(members.map((m) => m.id), 409, 'The text it quotes is not where it was: look at it again.', false, adjusted)
     }
     const run = runsTogether(members.map((m, i) => ({ ...edits[i]!, passage: passageOf(m) })))
     if (run) {

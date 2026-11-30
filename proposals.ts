@@ -244,11 +244,6 @@ export function measured(p: Proposal, source: string): void {
   if (p.asked && !p.held) beside.set(p.id, { find: p.asked.find, rest: restIn(source, p.asked.find) })
 }
 
-/** Look at these again at the next measurement, whatever hash they carry. */
-export function doubt(ids: readonly string[]): void {
-  for (const id of ids) beside.delete(id)
-}
-
 function key(project: string, epic: string): string {
   /* A NUL between them, because it cannot occur in either half. A slash or a
      colon can, and a separator that can appear inside a component is a key
@@ -762,7 +757,6 @@ export function carryAll(project: string, epic: string, applied: Applied, hash: 
   const lost: Proposal[] = []
   const kept = held.map((proposal) => {
     const now = carry(proposal, applied, hash, besideOf(proposal))
-    if (now.file === applied.file) noteBeside(now, applied.after)
     if (now.held && !proposal.held) lost.push(now)
     return now
   })
@@ -836,8 +830,8 @@ export function remeasure(
        measured against any: its file may have been away, and be back just as it was. */
     if (file.hash === proposal.was && proposal.held !== 'gone') {
       /* The hash is this program's word that the place was measured, and versions before 2.25.1 gave it
-         to places that were only moved. So once per process, and when there is reason to doubt it, the
-         passage itself is looked for where it is said to be. */
+         to places that were only moved. So once per process the passage itself
+         is looked for where it is said to be. */
       if (proposal.held || !proposal.asked || besideOf(proposal)) {
         kept.push(proposal)
         continue

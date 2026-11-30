@@ -260,6 +260,65 @@ describe('whoever filed it, and however it is accepted', () => {
     void one
   })
 
+  test('a group is only refused where its places would run together', () => {
+    const one = suggest(...ONE, { group: 'g', agent: 'two' })
+    const comma = suggest('agents want the', 'agents want, the', { group: 'g', agent: 'two' })
+    expect(comma.said).toContain('Filed as')
+    expect(accept(one.id).status).toBe(200)
+    expect(line()).toBe('In this study one agent wants, the same farm.')
+    /* Two halves of one word, and neither quotes the other's. */
+    writeFileSync(main, SOURCE.replace('farm', 'farmland'))
+    const farm = suggest('farm', 'mead', { group: 'h', agent: 'two' })
+    expect(suggest('land', 'ow', { group: 'h', agent: 'two' }).said).toContain('Filed as')
+    expect(accept(farm.id).status).toBe(200)
+    expect(line()).toContain('the same meadow.')
+  })
+
+  test('nor revised into running together', () => {
+    suggest(...ONE, { group: 'g', agent: 'two' })
+    const that = suggest('agents want the same', 'agents want that same', { group: 'g', agent: 'two' })
+    expect(that.said).toContain('Filed as')
+    const said = tool('revise_edit', { id: that.id, token: that.token, replace: 'agents wanted the same', deletes: true })
+    expect(said).toContain('wantsed')
+    expect(said).not.toContain('Revised')
+    expect(list().find((p) => p.id === that.id)!.asked!.replace).toBe('agents want that same')
+  })
+
+  test('what an accept puts back is found by the ones that were out of date, and only what it leaves out is said', () => {
+    const one = suggest(...ONE)
+    accept(suggest(...ED).id)
+    expect(held()).toEqual([[one.id, 'changed']])
+    const door = accept(suggest('a door', 'a gate').id)
+    expect(door.body.said).toBe('Accepted.')
+    expect(held()).toEqual([[one.id, 'changed']])
+    expect(accept(suggest('agents wanted', 'agents want').id).body.said).toBe('Accepted.')
+    expect(held()).toEqual([[one.id, undefined]])
+    expect(accept(one.id).status).toBe(200)
+    expect(line()).toBe('In this study one agent wants the same farm.')
+  })
+
+  test('several places of a group above it, of very different lengths', () => {
+    writeFileSync(main, SOURCE.replace(LINE, `A long sentence that goes. ${LINE}`))
+    const door = suggest('a door', 'a gate')
+    const goes = suggest('A long sentence that goes. ', '', { group: 'g', agent: 'two' })
+    suggest('Elsewhere a barn', 'A barn', { group: 'g', agent: 'two' })
+    expect(accept(goes.id).status).toBe(200)
+    expect(held()).toEqual([[door.id, undefined]])
+    const now = list()[0]!
+    expect(now.was).toBe(hashOf(Buffer.from(disk())))
+    expect(accept(door.id).status).toBe(200)
+    expect(disk()).toBe(SOURCE.replace('Elsewhere a barn', 'A barn').replace('a door', 'a gate'))
+  })
+
+  test('many are named by three and a number', () => {
+    const quotes = ['In this study two', 'study two', 'two agents', 'two agents want the', 'this study two']
+    const all = quotes.map((find, i) => suggest(find, find.replace(/(In this study|study|agents|agents want the|this study)/, (w) => `${w}${'!'.repeat(i + 1)}`)))
+    expect(all.every((one) => one.said.includes('Filed as'))).toBe(true)
+    const said = accept(suggest(' two ', ' three ').id).body.said
+    expect(said).toMatch(/\d other suggestions quote words this changed and are out of date: “.*”.*; “.*”.*; “.*”.*; and \d more\./)
+    expect(said.split('“')).toHaveLength(4)
+  })
+
   test('revised, it is not put back in the middle of a word', () => {
     const one = suggest(...ONE)
     const ed = suggest(...ED)
@@ -291,6 +350,14 @@ describe('whoever filed it, and however it is accepted', () => {
     expect(accept(one.id).status).toBe(200)
     expect(accept(door.id).status).toBe(200)
     expect(disk()).toBe(`% A line above.\n${SOURCE.replace('two agents want', 'one agent wants').replace('a door', 'a gate')}`)
+  })
+
+  test('nor is it at home in a text where its old place holds its words by chance', () => {
+    const door = suggest('a door', 'a gate')
+    writeFileSync(main, `${SOURCE}% Beside a door.\n`)
+    const one = suggest(...ONE)
+    expect(accept(one.id).status).toBe(200)
+    expect(held()).toEqual([[door.id, 'ambiguous']])
   })
 
   test('saying it again is measured against what is there, and loses nothing unseen', () => {
@@ -331,10 +398,17 @@ describe('changed on disk', () => {
     const other = suggest('a barn', 'a byre')
     writeFileSync(main, SOURCE.replace('In this', 'In that'))
     expect(held()).toEqual([[half.id, undefined], [other.id, undefined]])
+    /* Said again by the same filer, with other halves of words. */
+    const again = tool('propose_edit', { file: 'main.tex', find: 'ents wan', replace: 'ents wis', why: 'w', agent: `agent-${filer - 1}` })
+    expect(again).toContain(`Revised ${half.id}`)
+    writeFileSync(main, disk().replace('In that', 'In this'))
+    expect(held()).toEqual([[half.id, undefined], [other.id, undefined]])
     accept(other.id)
     save(disk().replace('farm', 'field'))
     expect(held()).toEqual([[half.id, undefined]])
     restartProposals()
+    expect(held()).toEqual([[half.id, undefined]])
+    writeFileSync(main, disk().replace('In this', 'In every'))
     expect(held()).toEqual([[half.id, undefined]])
     writeFileSync(main, disk().replace('want', 'wanton'))
     expect(held()).toEqual([[half.id, 'changed']])
@@ -397,6 +471,16 @@ describe('across a restart', () => {
     expect(held()).toEqual([[door.id, undefined]])
     expect(accept(door.id).status).toBe(200)
     expect(disk()).toBe(SOURCE.replace('a door', 'a gate'))
+  })
+
+  test('and where another is accepted before anything was read', () => {
+    const door = suggest('a door', 'a gate')
+    const one = suggest(...ONE)
+    filedAt(project, epic, (all) => all.map((p) => (p.id === door.id ? { ...p, from: p.from - 5, to: p.to - 5 } : p)))
+    expect(accept(one.id).status).toBe(200)
+    expect(held()).toEqual([[door.id, undefined]])
+    expect(accept(door.id).status).toBe(200)
+    expect(disk()).toBe(SOURCE.replace('two agents want', 'one agent wants').replace('a door', 'a gate'))
   })
 
   test('stored in the form it was, with nothing added', () => {
@@ -462,6 +546,30 @@ describe('the arithmetic and the look, over many texts', () => {
     expect(live).toBeGreaterThan(300)
     expect(out).toBeGreaterThan(300)
     expect(far).toBeGreaterThan(200)
+  })
+
+  test('one kept without the passage it was quoted in: only its own words can be looked at', () => {
+    const source = 'In two agents want it'
+    const before = Buffer.from(source)
+    const at = (from: number, to: number): Proposal => ({ id: 'x', file: 'f', from, to, text: 'new', was_text: source.slice(from, to), was: 'h', why: '', by: '', at: 0 })
+    const after = (p: Proposal, from: number, to: number, text: string) => {
+      const edits = [{ from, to, text }]
+      return carry(p, { file: 'f', was: 'h', edits, before, after: withRanges(before, edits) }, 'h2')
+    }
+    /* "want" is 14..18. */
+    expect(after(at(14, 18), 3, 6, 'three')).toMatchObject({ from: 16, to: 20, was: 'h2' })
+    expect(after(at(14, 18), 18, 18, ' to')).toMatchObject({ from: 14, to: 18, was: 'h2' })
+    expect(after(at(14, 18), 18, 18, 'ed').held).toBe('gone')
+    expect(after(at(14, 18), 13, 14, '').held).toBe('gone')
+    expect(after(at(14, 18), 15, 16, 'i').held).toBe('gone')
+    expect(after(at(18, 18), 14, 18, 'wish').held).toBe('gone')
+    expect(after(at(18, 18), 3, 6, 'ten')).toMatchObject({ from: 18, to: 18, was: 'h2' })
+    const bad = { ...at(14, 18), text: 'ish', asked: { find: 'want', replace: 'wish' } }
+    expect(passageOf(bad)).toBeNull()
+    const ish = { ...at(15, 18), text: 'ish', asked: { find: 'want', replace: 'wish' } }
+    expect(passageOf(ish)).toEqual({ from: 14, to: 18 })
+    expect(passageOf({ ...ish, text: 'ash' })).toBeNull()
+    expect(after(bad, 3, 6, 'ten')).toMatchObject({ from: 15, to: 18, text: 'ish' })
   })
 
   test('what makes one word of two stretches, and what does not', () => {

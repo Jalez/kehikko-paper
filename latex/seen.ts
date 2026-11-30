@@ -50,13 +50,15 @@ export const LOOK_AGAIN = 'That changed while it was on the screen, so nothing w
 
 const BEHIND = 'quote words this changed and are out of date'
 const BEHIND_ONE = 'quotes words this changed and is out of date'
+/** The line it is said on is one line. */
+const MOST_NAMED = 3
 
 /** What an accept left out of date, in words: `named` is each of them. Said with the answer, rather than left to be noticed. */
 export function outOfDateBecause(named: readonly string[]): string {
   if (!named.length) return ''
   return named.length === 1
     ? `One other suggestion ${BEHIND_ONE}: ${named[0]}. It is kept and listed, and is not accepted as it is.`
-    : `${named.length} other suggestions ${BEHIND}: ${named.join('; ')}. They are kept and listed, and are not accepted as they are.`
+    : `${named.length} other suggestions ${BEHIND}: ${named.slice(0, MOST_NAMED).join('; ')}${named.length > MOST_NAMED ? `; and ${named.length - MOST_NAMED} more` : ''}. They are kept and listed, and are not accepted as they are.`
 }
 
 /** Whether an answer says that, so that the page does not say something of less account over it. */
