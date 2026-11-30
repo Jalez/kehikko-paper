@@ -204,7 +204,7 @@ describe('accepting one it would not compile with', () => {
     button(one.id, ACCEPT).focus()
     act(() => button(one.id, ACCEPT).click())
     await waitFor(() => expect(word(one.id)).toBe('Accept anyway'))
-    await waitFor(() => expect(document.activeElement).toBe(button(one.id, ACCEPT)))
+    await waitFor(() => expect(document.activeElement === button(one.id, ACCEPT)).toBe(true))
   })
 
   test('declining is as it was', async () => {

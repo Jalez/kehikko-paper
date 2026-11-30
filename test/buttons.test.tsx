@@ -374,7 +374,8 @@ describe('editing a suggestion', () => {
     const edit4 = () => tag('p4')!.querySelector<HTMLElement>('[data-sugg-open]')!
     expect(edit4().textContent).toBe('Edit')
     act(() => edit4().click())
-    await waitFor(() => expect(document.activeElement).toBe(box('p4')))
+    /* As a boolean: written out, two elements of a page take longer to compare than there is to wait. */
+    await waitFor(() => expect(document.activeElement === box('p4') && box('p4') !== null).toBe(true))
     expect(box('p4')!.value).toBe('more word on')
     expect(edit4().textContent).toBe('Close')
     expect(row('sg-edit')!.textContent).toContain('Stop editing')
