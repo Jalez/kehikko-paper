@@ -809,19 +809,19 @@ describe('while it is open', () => {
     await waitFor(() => expect(($('[data-change-reason]') as HTMLInputElement | null)?.value).toBe('half a rea'))
   })
 
-  test('a version of what is being edited arrives: the box, its words and its focus stay', async () => {
-    const b = propose('Another claim', 'One more claim', { agent: 'b' })
-    propose('a lsat', 'a last', { agent: 'c' })
+  test('a version of what is being edited arrives and ties it to another: the box, its words and its focus stay', async () => {
+    const c = propose('claim is made', 'point is made', { agent: 'c' })
+    const b = propose('Another', 'One more', { agent: 'b' })
     await open(2)
+    expect(all('[data-change-card]')).toHaveLength(2)
     click($(`[data-change-edit="${b.id}"]`))
     const area = box(b.id)!
     fireEvent.change(area, { target: { value: 'Mine' } })
-    /* One before it in its card: it is in the file. */
-    write(SOURCE.replace('Another claim', 'Another strong claim'))
-    propose('Another', 'Some', { agent: 'd' })
+    propose('Another claim is made here', 'This statement is made here', { agent: 'd' })
     await hear()
-    await waitFor(() => expect(rows().length).toBeGreaterThan(2))
-    await waitFor(() => expect(all('[data-change-versions]')).toHaveLength(1))
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    expect(all('[data-change-card]')).toHaveLength(1)
+    expect(rows()[0]).toBe(c.id)
     expect(box(b.id) === area).toBe(true)
     expect(document.activeElement === area).toBe(true)
     expect(area.value).toBe('Mine')

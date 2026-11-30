@@ -147,11 +147,13 @@ export function ChangesPane(props: ChangesPaneProps) {
     drawn.push(card)
     rows += card.changes.reduce((n, one) => n + one.members.length, 0)
   }
-  /* A card is the same card while anything in it is: a version that arrives draws nothing anew that somebody may be writing in. */
+  /* A card is the same card while anything in it is, and first of all what the person is in: a version that arrives,
+     or one that ties two cards into one, draws nothing anew that somebody is writing in. */
   const named = useRef(new Map<string, string>())
   const names: string[] = []
   for (const card of drawn) {
-    const had = card.changes.map((one) => named.current.get(one.key)).find((name) => name !== undefined && !names.includes(name))
+    const here = (one: Change) => Number(one.members.some((m) => m.id === editing || m.id === at))
+    const had = [...card.changes].sort((a, b) => here(b) - here(a)).map((one) => named.current.get(one.key)).find((name) => name !== undefined && !names.includes(name))
     const name = had ?? (names.includes(card.key) ? `${card.key}\0${names.length}` : card.key)
     names.push(name)
     for (const one of card.changes) named.current.set(one.key, name)
