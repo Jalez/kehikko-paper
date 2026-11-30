@@ -293,7 +293,7 @@ function byWords(before: string, after: string, where: Where): Segment[] {
   return joined(found)
 }
 
-const wordsIn = (text: string): number => text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
+export const wordsIn = (text: string): number => text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
 
 /** How many words may stand between two changes that are read as one. */
 const GAP = 3

@@ -12,7 +12,7 @@ const names = new RegExp(`\\b(${OTHERS.join('|')})\\b|kehikot\\.(${OTHERS.map((n
 const ids = new RegExp(`kehikot\\.(${OTHERS.map((n) => n.toLowerCase()).join('|')})\\b`)
 
 /* Lines where a capitalised everyday word is only a word, not a module. */
-const PLAIN: string[] = ["View holds Source or PDF"]
+const PLAIN: string[] = ["View holds Source, Changes"]
 const found = (text: string): string[] => text.split('\n').filter((line) => names.test(line) && !PLAIN.some((one) => line.includes(one)))
 const read = (path: string): string => (existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path), 'utf8') : '')
 

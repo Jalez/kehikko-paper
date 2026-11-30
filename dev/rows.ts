@@ -67,8 +67,8 @@ export function rows() {
     {
       name: 'suggestions waiting, three accepted',
       state: true,
-      header: headerOf({ ...header, tab: 'pdf', proposals: 2, recent, stale: 1, suggest: { stops: 2, position: '1 of 2', editing: false, busy: false }, commit: { why: null, waiting: 2 } }),
-      footer: footerItems({ ...footer, suggest: { stops: 2, position: '1 of 2', noMore: false }, accepted: { count: 3, auto: 0 }, outOfDate: 1 }),
+      header: headerOf({ ...header, tab: 'pdf', proposals: 2, changes: 3, recent, stale: 1, suggest: { stops: 2, position: '1 of 2', editing: false, busy: false }, commit: { why: null, waiting: 2 } }),
+      footer: footerItems({ ...footer, suggest: { stops: 2, position: '1 of 2', noMore: false }, accepted: { count: 3, auto: 0 }, outOfDate: 1, changes: 3 }),
     },
     {
       name: 'compiling, in a chapter file',

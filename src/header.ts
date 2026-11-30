@@ -28,9 +28,11 @@ import type { FileJumps } from './lib/sections.ts'
  */
 
 export interface HeaderState {
-  tab: 'source' | 'pdf'
+  tab: 'source' | 'changes' | 'pdf'
   /** How many suggestions are waiting: said on the Source option while the PDF is in front. */
   proposals: number
+  /** How many changes the list of them has, out of date ones and deleted files too: said on its option while another pane is in front. */
+  changes?: number
   /** The picked parts' chapters, when there is more than one to be on. */
   tabs: readonly FileTab[]
   file: string
@@ -188,6 +190,8 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
     value: state.tab,
     options: [
       { id: 'source', label: !footed && state.tab === 'pdf' && state.proposals ? `Source · ${state.proposals} suggested` : 'Source' },
+      /* Every change waiting, in one list (2.26.0). */
+      { id: 'changes', label: !footed && state.tab !== 'changes' && state.changes ? `Changes · ${state.changes}` : 'Changes' },
       /* Choosing it shows the caret's line there: what "Show in PDF" did. */
       { id: 'pdf', label: !footed && failed ? 'PDF · the last compile failed' : 'PDF' },
     ],

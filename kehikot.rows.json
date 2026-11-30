@@ -14,6 +14,10 @@
             "label": "Source"
           },
           {
+            "id": "changes",
+            "label": "Changes"
+          },
+          {
             "id": "pdf",
             "label": "PDF"
           }
@@ -157,6 +161,10 @@
           {
             "id": "source",
             "label": "Source"
+          },
+          {
+            "id": "changes",
+            "label": "Changes"
           },
           {
             "id": "pdf",
@@ -359,12 +367,21 @@
         "align": "center"
       },
       {
+        "kind": "run",
+        "id": "changes",
+        "label": "All changes",
+        "icon": "list",
+        "align": "center",
+        "tooltip": "All 3 changes that are waiting, in one list: the Changes pane.",
+        "actsOn": "suggestion"
+      },
+      {
         "kind": "text",
         "id": "out-of-date",
         "text": "1 out of date",
         "level": "warn",
         "align": "center",
-        "tooltip": "1 suggestion was made on text that has changed since. The header's Cancel out-of-date suggestions clears it."
+        "tooltip": "1 suggestion was made on text that has changed since. The Changes pane says why of each; the header's Cancel out-of-date suggestions clears it."
       },
       {
         "kind": "text",
@@ -412,6 +429,10 @@
           {
             "id": "source",
             "label": "Source"
+          },
+          {
+            "id": "changes",
+            "label": "Changes"
           },
           {
             "id": "pdf",
@@ -563,6 +584,10 @@
           {
             "id": "source",
             "label": "Source"
+          },
+          {
+            "id": "changes",
+            "label": "Changes"
           },
           {
             "id": "pdf",

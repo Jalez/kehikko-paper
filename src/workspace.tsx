@@ -1,7 +1,7 @@
 import { LIMITS, partsOfFile, type ActivityItem, type Passage as WirePassage } from 'kehikot-module-protocol'
 import { useFocus } from 'kehikot-module-protocol/client/react'
 import type { EditorState } from '@codemirror/state'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -14,10 +14,12 @@ import { plainText } from '../latex/parse.ts'
 import type { Proposal } from '../latex/propose.ts'
 import type { Paper } from '../store.ts'
 import { filesOf } from './lib/files.ts'
+import { cardsOf, textOf, type Filter, type Text } from './change-list.ts'
+import { ChangesPane, newMemory, type AnswerHow, type PaneControl } from './changes-pane.tsx'
 import { apiUrl, json, standingAs, standingIn } from './api.ts'
 import { CompilerOffer } from './compiler-offer.tsx'
 import { SourceColumn, type ColumnRegion } from './editor/source-column.tsx'
-import type { Editor, EditorControl } from './editor/source-editor.tsx'
+import { keepDraft, type Editor, type EditorControl } from './editor/source-editor.tsx'
 import { MAIN_FILE, fileAfterTicks, fileOnOpening, filesShown, heldBy, inProject, narrowed, noPage, pageOfSheet, pagesDrawn, pagesOfSheets, partOf, tabsOf, ticksOf } from './focus.ts'
 import { HeaderFallback } from './header-fallback.tsx'
 import { footerItems } from './footer.ts'
@@ -30,10 +32,10 @@ import type { PdfMark, Preview } from './pdf/pdf-view.tsx'
 import { endOfPick, placeWord, wholeWords } from './pdf/words.ts'
 import { keyOf, received } from './pointed.ts'
 import { LOOK_AGAIN, relatedTo, seenOf, wordsOf } from '../latex/seen.ts'
-import { groupMembers, placement, position as positionOf, stepInGroup, stepPlace, stopKeyOf, stopsOf } from './suggestions.ts'
+import { groupMembers, placement, position as positionOf, stepInGroup, stepPlace, stopKeyOf, stopsOf, type Stop } from './suggestions.ts'
 import type { InlineSuggestion } from './editor/source-editor.tsx'
 import { BrokeNotice } from './broke.tsx'
-import { anchorWas, forgetAnchor, keptPlace, pdfWas, placeWas, rememberAnchor, rememberPdf, rememberPlace, rememberSaid, rememberSpot, saidWas, spotWas } from './remembered.ts'
+import { anchorWas, forgetAnchor, type Place, keptPlace, pdfWas, placeWas, rememberAnchor, rememberPdf, rememberPlace, rememberSaid, rememberSpot, saidWas, spotWas } from './remembered.ts'
 import { useBuild } from './use-build.ts'
 import { useChapters } from './use-chapters.ts'
 import type { PressHandler, usePaper } from './use-paper.ts'
@@ -64,9 +66,10 @@ import { useTheme } from './use-theme.ts'
  * ## Narrow first
  *
  * A container is 220 to 400 pixels wide as often as it is wide. Below 720
- * pixels there is ONE pane and two tabs, and navigation switches tab for you:
+ * pixels there is ONE pane and three tabs, and navigation switches tab for you:
  * pressing the PDF lands in the source, "show in PDF" lands in the PDF. From
- * 720 up they sit side by side.
+ * 720 up two sit side by side: the source, and the PDF or the list of every
+ * change waiting (`changes-pane.tsx`), which takes the PDF's place.
  *
  * ## Narrowed to the picked parts of the epic
  *
@@ -416,14 +419,17 @@ export function Workspace({
     return () => clearTimeout(timer)
   }, [build, compiling, compile, paper.epic, paper.hashes, wire.disk, pickedKey])
 
-  const [tab, setTab] = useState<'source' | 'pdf'>('source')
+  const [tab, setTab] = useState<Place['tab']>('source')
   const tabRef = useRef(tab)
   tabRef.current = tab
   const unseen = useRef(false)
+  const editorBox = useRef<HTMLDivElement>(null)
   const [selection, setSelection] = useState({ from: 0, to: 0 })
   const [jump, setJump] = useState<{ file: string; from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean } | null>(null)
   /** Which file was OPENED (not scrolled to), once per nonce: the column brings its region to the top. */
   const [located, setLocated] = useState<{ file: string; nonce: number } | null>(null)
+  /** Whether the source is laid out beside whatever tab is in front: then going to a place in it needs no other tab. */
+  const sourceInSight = () => (editorBox.current?.offsetWidth ?? 0) > 0
   const openAt = useCallback(
     (name: string) => {
       source.open(name)
@@ -580,7 +586,7 @@ export function Workspace({
       }, 13_000)
     }
     setJump((was) => ({ file: going.file, from, to, nonce: (was?.nonce ?? 0) + 1, select: going.select && to > from, focus: going.focus, keep: going.foreign, ...top }))
-    if (tabRef.current !== 'source') unseen.current = true
+    if (tabRef.current !== 'source' && !sourceInSight()) unseen.current = true
     setGoing(null)
   }, [going, file, doc])
 
@@ -699,7 +705,6 @@ export function Workspace({
      person going there: the file follows. One that does not is the editor
      reporting a selection because its text was replaced, which is nobody
      navigating, and is not heard. */
-  const editorBox = useRef<HTMLDivElement>(null)
   /* When the person last scrolled, or went somewhere, by hand. A column that
      scrolls by itself — a region measured and the ones above it moved, a place
      being put back — is not the person leaving it somewhere, and what is
@@ -1366,6 +1371,8 @@ export function Workspace({
   /* ---- Suggestions, and the Auto tick ----------------------------------- */
 
   const { proposals, answerOne, acceptAll, busy } = wire
+  const proposalsNow = useRef(proposals)
+  proposalsNow.current = proposals
   /* Auto accept is remembered on the machine, per project and epic (the server
      holds it; see `review.ts`). A change found in the files is taken in there;
      an agent's staged suggestion is accepted below, by this page, as a finger
@@ -1430,6 +1437,8 @@ export function Workspace({
     })()
   }, [auto, proposals, answerOne])
 
+  /* An answer was given in the list of changes: until when what lands because of it moves nothing. */
+  const quietUntil = useRef(0)
   /**
    * Draw attention to a change: mark it, and take the EDITOR to it unless the person is typing.
    *
@@ -1446,7 +1455,9 @@ export function Workspace({
     (at: Noted, words: string) => {
       setNoted(at)
       const typing = editorBox.current !== null && editorBox.current.contains(document.activeElement)
-      if (typing) {
+      /* Nor is a person reading the list of changes, or who has just answered one there: the source is
+         taken to a change from it by Show and nothing else (2.26.0). */
+      if (typing || tabRef.current === 'changes' || Date.now() < quietUntil.current) {
         notice(words)
         return
       }
@@ -1615,6 +1626,18 @@ export function Workspace({
      Enter accepts and Escape cancels it. See `disarm` below for what ends it. */
   const [armed, setArmed] = useState<string | null>(null)
   const drafts = useRef(new Map<string, string>())
+  /* Which suggestions have words of the author's own, for what is drawn by the page and not by the editor; and a turn of it for each word typed. */
+  const [ownWords, setOwnWords] = useState<ReadonlySet<string>>(() => new Set())
+  const [, setDrafted] = useState(0)
+  const syncMine = useCallback(() => {
+    const next = new Set(proposalsNow.current.filter((p) => drafts.current.has(p.id) && drafts.current.get(p.id) !== (p.asked?.replace ?? p.text)).map((p) => p.id))
+    setOwnWords((was) => (was.size === next.size && [...next].every((id) => was.has(id)) ? was : next))
+  }, [])
+  useEffect(syncMine, [proposals, syncMine])
+  const onDraft = useCallback(() => {
+    syncMine()
+    if (tabRef.current === 'changes') setDrafted((n) => n + 1)
+  }, [syncMine])
   /* Where each suggestion sits in the text of ITS file, for every file in the column. */
   const placedBy = useMemo(() => {
     const out = new Map<string, { p: Proposal; at: ReturnType<typeof placement> }[]>()
@@ -1639,9 +1662,13 @@ export function Workspace({
   /* The one being edited is the one answered, wherever the source's own caret was left. */
   const editedOne = editing === null ? null : (proposals.find((p) => p.id === editing) ?? null)
   const caretStop = caretId ? stopKeyOf(proposals.find((p) => p.id === caretId)!) : null
-  const currentKey = (editedOne ? stopKeyOf(editedOne) : null) ?? caretStop ?? (navigated !== null && stops.some((one) => one.key === navigated.key) ? navigated.key : null)
+  /* In the list of changes the row the person is on is the one meant, until they go into the source. */
+  const [listAt, setListAt] = useState<string | null>(null)
+  const listedAt = tab === 'changes' && listAt !== null && proposals.some((p) => p.id === listAt) ? listAt : null
+  const listedStop = listedAt === null ? null : (stops.find((one) => one.ids.includes(listedAt)) ?? null)
+  const currentKey = listedAt !== null ? (listedStop?.key ?? null) : (editedOne ? stopKeyOf(editedOne) : null) ?? caretStop ?? (navigated !== null && stops.some((one) => one.key === navigated.key) ? navigated.key : null)
   const currentStop = stops.find((one) => one.key === currentKey) ?? null
-  const currentId = currentStop ? ([editing, caretId, navigated?.id].find((id) => id && currentStop.ids.includes(id)) ?? currentStop.lead.id) : null
+  const currentId = currentStop ? ([listedAt, editing, caretId, navigated?.id].find((id) => id && currentStop.ids.includes(id)) ?? currentStop.lead.id) : null
 
   /* Armed only while its stop still exists: answered, withdrawn or dropped ends it. */
   const armedKey = armed !== null && stops.some((one) => one.key === armed) ? armed : null
@@ -1654,7 +1681,7 @@ export function Workspace({
   }, [file])
   /* Accept was pressed once on a change the paper would not compile with: which (its words, and the author's where
      they are the ones taken), and when it was last pressed. The next press accepts it anyway (#90). */
-  const [anyway, setAnyway] = useState<{ key: string; what: string } | null>(null)
+  const [anyway, setAnyway] = useState<{ key: string; what: string; id: string } | null>(null)
   const anywayAt = useRef(0)
   useEffect(() => {
     if (anyway !== null && !stops.some((one) => one.key === anyway.key)) setAnyway(null)
@@ -1709,17 +1736,15 @@ export function Workspace({
         found: p.at,
         adjusted: p.adjusted === true,
         ...(p.check ? { check: p.check } : {}),
-        ...(anyway?.key === key ? { anyway: true } : {}),
+        ...(anyway?.key === key && (!stop.versions || anyway.id === p.id) ? { anyway: true } : {}),
       })
       }
       return out
     }
-  }, [placedBy, stops, openBoxes, clean, editing, currentKey, armedKey, anyway?.key])
+  }, [placedBy, stops, openBoxes, clean, editing, currentKey, armedKey, anyway?.key, anyway?.id])
 
   const stopsNow = useRef(stops)
   stopsNow.current = stops
-  const proposalsNow = useRef(proposals)
-  proposalsNow.current = proposals
   const editingNow = useRef(editing)
   editingNow.current = editing
   /* Out of the edit box, rejecting nothing. What was typed is kept and stays in
@@ -1739,7 +1764,7 @@ export function Workspace({
   const [smooth, setSmooth] = useState(0)
   const armSoon = useRef<ReturnType<typeof setTimeout> | null>(null)
   const visit = useCallback(
-    (stop: { key: string; file: string; lead: Proposal; members?: readonly Proposal[] }, options: { arm?: boolean; smooth?: boolean; member?: Proposal } = {}) => {
+    (stop: { key: string; file: string; lead: Proposal; members?: readonly Proposal[] }, options: { arm?: boolean; smooth?: boolean; member?: Proposal; stay?: boolean } = {}) => {
       const member = options.member ?? stop.lead
       setNavigated({ key: stop.key, id: member.id })
       /* Gone elsewhere: what was pressed once there is not half accepted. */
@@ -1750,7 +1775,7 @@ export function Workspace({
       /* The same path as Go to a section: the file is opened (what was typed in
          the one left is held, not lost), the place scrolled to and focused. */
       go({ file: member.file, bytes: { from: member.from, to: member.to }, focus: true })
-      setTab('source')
+      if (!options.stay) setTab('source')
       if (armSoon.current) clearTimeout(armSoon.current)
       /* The PDF is marked at the change itself — each member's own words, and
          not the text between them — and turned to it: the person asked to be
@@ -1801,49 +1826,63 @@ export function Workspace({
   }, [proposals])
   const justChanged = (id: string) => Date.now() - (drawnWords.current.get(id)?.changed ?? 0) < JUST_CHANGED_MS
   /* Show a change where it stands, disarmed, for the person to look at: what differs is drawn, and their own words for it beside the new ones. */
-  const lookAt = (stop: { key: string; members: readonly Proposal[] }) => {
-    setArmed(null)
-    setNavigated((was) => (was?.key === stop.key ? was : { key: stop.key, id: stop.members[0]!.id }))
+  const lookAt = (stop: { key: string; members: readonly Proposal[] }, listed = false) => {
+    if (!listed) {
+      setArmed(null)
+      setNavigated((was) => (was?.key === stop.key ? was : { key: stop.key, id: stop.members[0]!.id }))
+    }
     const typed = stop.members.filter((m) => drafts.current.has(m.id) && drafts.current.get(m.id) !== (m.asked?.replace ?? m.text))
     if (typed.length) setOpenBoxes((now) => new Set([...now, ...typed.map((m) => m.id)]))
   }
-  /* Answer a stop: the current one (header, keys) or the one whose tag was
-     pressed. One path; `onKey` only says which stop it is. */
+  /* Answer a stop: the current one (header, keys), the one whose tag was
+     pressed, or a row (`rowId`) of the list of changes. One path;
+     `onKey` and `rowId` only say which it is, and what is done with the view
+     afterwards: from the list nothing is gone to. */
   const answerCurrent = useCallback(
-    async (decision: 'accept' | 'reject', onKey?: string, confirm?: boolean, reason?: string, asFiled?: boolean) => {
-      const header = onKey === undefined
+    async (decision: 'accept' | 'reject', onKey?: string, confirm?: boolean, reason?: string, asFiled?: boolean, rowId?: string) => {
+      const row = rowId === undefined ? undefined : proposalsNow.current.find((p) => p.id === rowId)
+      if (rowId !== undefined && !row) return
+      const header = onKey === undefined && !row
       const wasArmed = armedNow.current !== null
-      const stop = header ? currentStop : stopsNow.current.find((one) => one.key === onKey)
+      /* In the list are also those that are no stop of the walk: out of date with no place, a deleted file, a file not shown. */
+      const stop = row
+        ? (stopsNow.current.find((one) => one.ids.includes(row.id)) ?? aloneAs(row, proposalsNow.current))
+        : header
+          ? currentStop
+          : stopsNow.current.find((one) => one.key === onKey)
       if (!stop || (header && !currentId)) return
+      const asked = row ? row.id : header ? currentId! : stop.lead.id
+      /* What Accept takes: this suggestion and the group it was filed in, wherever the rest of the group is read. */
+      const me = proposalsNow.current.find((p) => p.id === asked) ?? stop.lead
+      const taken = proposalsNow.current.filter((p) => p.id === me.id || (me.group !== undefined && p.group === me.group))
       /* The words changed under the finger: the press was on the ones before. */
-      if (stop.ids.some(justChanged)) {
-        lookAt(stop)
+      if ([...stop.members, ...taken].some((m) => justChanged(m.id))) {
+        lookAt(stop, row !== undefined)
         setSaid(LOOK_AGAIN)
         return
       }
       const currentKey = stop.key
-      const asked = header ? currentId! : stop.lead.id
-      /* What the author typed into the proposed text of any member of this stop
-         is what Accept applies: only where it differs from what was proposed. */
+      /* What the author typed into the proposed text of any of them is what
+         Accept applies: only where it differs from what was proposed. */
       const replaces: Record<string, string> = {}
-      for (const m of stop.members) {
+      for (const m of taken) {
         const typed = drafts.current.get(m.id)
         if (!asFiled && typed !== undefined && typed !== (m.asked?.replace ?? m.text)) replaces[m.id] = typed
       }
       /* Compiled in a scratch copy, the paper would not compile with it: not on the first press. Which press is the
          second is said by what it would write, so a revision in between is a first press again; and one that
          follows at once is the same press (a double click, a key held down). */
-      const what = JSON.stringify([stop.key, stop.lead.id, stop.members.map(wordsOf), replaces])
+      const what = JSON.stringify([stop.key, stop.versions ? asked : stop.lead.id, [...new Set([...stop.members, ...taken])].map(wordsOf), replaces])
       const own = Object.keys(replaces).length > 0
       const told = decision === 'accept' && anyway?.key === stop.key && anyway.what === what
-      if (decision === 'accept' && (told || (!own && stop.lead.check?.state === 'breaks'))) {
+      if (decision === 'accept' && (told || (!own && me.check?.state === 'breaks'))) {
         const soon = told && Date.now() - anywayAt.current < JUST_CHANGED_MS
         anywayAt.current = Date.now()
         if (!told || soon) {
           if (!told) {
-            setAnyway({ key: stop.key, what })
-            setNavigated((was) => (was?.key === stop.key ? was : { key: stop.key, id: asked }))
-            setSaid(`Not accepted yet. ${stop.lead.check?.says ?? ''} Press Accept anyway to accept it.`)
+            setAnyway({ key: stop.key, what, id: asked })
+            if (!row) setNavigated((was) => (was?.key === stop.key ? was : { key: stop.key, id: asked }))
+            setSaid(`Not accepted yet. ${me.check?.says ?? ''} Press Accept anyway to accept it.`)
           }
           return
         }
@@ -1871,7 +1910,8 @@ export function Workspace({
         return out
       }
       const order = stopsNow.current.map((one) => one.key)
-      if (decision === 'accept') accepted.current = true
+      if (row) quietUntil.current = Date.now() + QUIET_MS
+      else if (decision === 'accept') accepted.current = true
       /* Cancelling a change that is already in the file, in an editor that is
          open: the old text goes back as ONE step of the person's own undo, and
          the save that follows is theirs like any other. The baseline is not
@@ -1900,11 +1940,11 @@ export function Workspace({
         /* Not taken: what is still waiting stays where it is, with what was typed in it. Where its words
            are others now, they are shown. */
         if (!done.ok && (done.changed || done.left.some((p) => stop.ids.includes(p.id)))) {
-          if (done.changed) lookAt(stop)
+          if (done.changed) lookAt(stop, row !== undefined)
           /* Found out since it was drawn. */
           if (done.breaks !== null) {
             anywayAt.current = Date.now()
-            setAnyway({ key: stop.key, what })
+            setAnyway({ key: stop.key, what, id: asked })
             setSaid(`Not accepted yet. ${done.breaks} Press Accept anyway to accept it.`)
           }
           return
@@ -1912,8 +1952,14 @@ export function Workspace({
         left = done.left
       }
       setAnyway((was) => (was?.key === stop.key ? null : was))
-      for (const m of stop.members) drafts.current.delete(m.id)
-      if (editingNow.current && stop.ids.includes(editingNow.current)) setEditing(null)
+      /* A version that was not set aside is still waiting, with what was typed for it. */
+      for (const m of [...stop.members, ...taken]) if (!left.some((p) => p.id === m.id)) drafts.current.delete(m.id)
+      syncMine()
+      if (editingNow.current && stop.ids.includes(editingNow.current)) {
+        if (left.some((p) => p.id === editingNow.current)) leaveEditing()
+        else setEditing(null)
+      }
+      if (row) return
       const remain = stopsOf(left.filter((p) => p.held !== 'gone' && p.kind !== 'deleted'), listed)
       if (!remain.length) {
         setNavigated(null)
@@ -1948,7 +1994,7 @@ export function Workspace({
          pointer started: it stays armed if it was, or if the press was on a tag. */
       visit(next, { smooth: true, arm: wasArmed || onKey !== undefined })
     },
-    [currentStop, currentId, answerOne, listed, visit, paper.epic, placedBy, source, wire, setSaid, anyway],
+    [currentStop, currentId, answerOne, listed, visit, paper.epic, placedBy, source, wire, setSaid, anyway, leaveEditing],
   )
   const walk = useCallback(
     (by: 1 | -1) => {
@@ -2040,11 +2086,120 @@ export function Workspace({
     setOpenBoxes(new Set())
     drafts.current.clear()
   }, [paper.epic])
+  /* ---- The list of changes ---------------------------------------------- */
+
+  /* Every change there is, in the files shown (the narrowing rule); with nothing picked, in whatever file. */
+  const inList = useMemo(() => (focus ? proposals.filter((p) => listed.includes(p.file)) : proposals), [focus, listed, proposals])
+  const cards = useMemo(() => cardsOf(inList, listed), [inList, listed])
+  const [filter, setFilter] = useState<Filter | null>(null)
+  const listMemory = useRef(newMemory())
+  const pane = useRef<PaneControl | null>(null)
+  useLayoutEffect(() => {
+    listMemory.current = newMemory()
+    setFilter(null)
+    setListAt(null)
+  }, [paper.epic])
+  const listOpen = tab === 'changes'
+  useEffect(() => {
+    if (!listOpen) setListAt(null)
+  }, [listOpen])
+  /* The text a change is drawn against, for every file one is in. Typing in the source beside the list is never held up by it. */
+  const openable = useMemo(() => filesOf(paper), [paper])
+  const listFiles = listOpen ? [...new Set(inList.map((p) => p.file))].filter((name) => openable.includes(name)).join('\n') : ''
+  useEffect(() => {
+    if (doc) for (const name of listFiles.split('\n')) if (name) load(name)
+  }, [doc === null, listFiles, load])
+  const textsHeld = useRef(new Map<string, Text>())
+  const textsRev = useDeferredValue(listOpen ? source.rev : -1)
+  const texts = useMemo(() => {
+    const out = new Map<string, Text>()
+    for (const name of listFiles.split('\n')) {
+      const held = name ? source.docs.get(name) : undefined
+      if (!held) continue
+      const had = textsHeld.current.get(name)
+      out.set(name, had && had.text === held.text && had.eol === held.eol ? had : textOf(held.text, held.eol))
+    }
+    textsHeld.current = out
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listFiles, textsRev])
+  const sectionOf = useCallback((name: string, byte: number) => sectionAt(sections, name, byte)?.title ?? null, [sections])
+  const canShow = useCallback((p: Proposal) => p.kind !== 'deleted' && p.held !== 'gone' && openable.includes(p.file), [openable])
+  const answerListed = useCallback(
+    (id: string, decision: 'accept' | 'reject', how: AnswerHow = {}) => void answerNow.current(decision, undefined, how.confirm, how.reason, how.asFiled, id),
+    [],
+  )
+  const showListed = (id: string) => {
+    const one = proposals.find((p) => p.id === id)
+    if (!one || !canShow(one)) return
+    quietUntil.current = 0
+    const stay = sourceInSight()
+    const stop = stopsNow.current.find((s) => s.ids.includes(id))
+    if (stop) {
+      /* Of several versions the source shows the one that was pressed. */
+      if (stop.versions) setShownVersion((was) => new Map(was).set(stop.key, stop.members.findIndex((m) => m.id === id)))
+      visit(stop, { member: one, stay })
+      return
+    }
+    leaveEditing()
+    wandered()
+    go({ file: one.file, bytes: { from: one.from, to: one.to }, focus: true })
+    if (!stay) setTab('source')
+  }
+  /* One box for a suggestion, here or in the source; what is typed is one draft. */
+  const editListed = useCallback(
+    (id: string) => {
+      leaveEditing()
+      closeBox(id)
+    },
+    [leaveEditing, closeBox],
+  )
+  const editedListed = useCallback((id: string) => {
+    const one = proposalsNow.current.find((p) => p.id === id)
+    const typed = drafts.current.get(id)
+    if (one && typed !== undefined && typed !== (one.asked?.replace ?? one.text)) setOpenBoxes((now) => new Set(now).add(id))
+  }, [])
+  const draftListed = useCallback(
+    (id: string, typed: string) => {
+      const one = proposalsNow.current.find((p) => p.id === id)
+      if (!one) return
+      keepDraft(drafts.current, id, typed, one.asked?.replace ?? one.text)
+      onDraft()
+    },
+    [onDraft],
+  )
+  /* What the header's items, the footer's and the keys act on: the list's row while the list is in front, unless the person is in the source beside it. */
+  const inTheList = () => tabRef.current === 'changes' && !(editorBox.current?.contains(document.activeElement) ?? false)
+  const answerHere = (decision: 'accept' | 'reject') => {
+    if (!inTheList()) return answerCurrent(decision)
+    if (listedAt === null) return setSaid('Choose a change in the list first.')
+    return answerCurrent(decision, undefined, undefined, undefined, undefined, listedAt)
+  }
+  const walkHere = (by: 1 | -1) => (inTheList() && pane.current ? pane.current.step(by) : walk(by))
+  const editHere = (): string | null => {
+    if (!inTheList()) return editCurrent()
+    const one = proposals.find((p) => p.id === listedAt)
+    if (!one) return 'Choose a change in the list first.'
+    if ((one.kind ?? 'staged') !== 'staged') return 'That change is already in the file: edit the text where it stands.'
+    if (one.held) return 'That suggestion is out of date, so there is nothing to edit; decline it.'
+    if (!one.asked) return 'That suggestion carries no quoted text to edit; accept or decline it as it is.'
+    pane.current?.edit(one.id)
+    return null
+  }
+  /* Going into the source beside the list is going from its row. */
+  useEffect(() => {
+    const el = editorBox.current
+    if (!el || !listOpen) return
+    const into = () => setListAt(null)
+    el.addEventListener('focusin', into)
+    return () => el.removeEventListener('focusin', into)
+  }, [listOpen])
+
   /* Keys, with the editor focused or not: Alt-] and Alt-[ walk, Alt-Enter
      accepts, Alt-Shift-Enter rejects, Alt-E edits. By `code`, since Alt turns
      these into other characters on a Mac. None is in the editor's own keymap. */
-  const acting = useRef({ walk, answerCurrent, editCurrent })
-  acting.current = { walk, answerCurrent, editCurrent }
+  const acting = useRef({ walk: walkHere, answerCurrent: answerHere, editCurrent: editHere })
+  acting.current = { walk: walkHere, answerCurrent: answerHere, editCurrent: editHere }
   /* Enter and Escape from the editor: act only while armed AND the caret is
      still inside that suggestion's passage (a group: any member's). Returns
      whether the key was consumed; unconsumed, the editor does what it always does. */
@@ -2097,11 +2252,16 @@ export function Workspace({
       if (event.code === 'BracketRight') run(() => acting.current.walk(1))
       else if (event.code === 'BracketLeft') run(() => acting.current.walk(-1))
       else if (event.code === 'Enter') run(() => void acting.current.answerCurrent(event.shiftKey ? 'reject' : 'accept'))
-      else if (event.code === 'KeyE' && !event.shiftKey) run(() => void acting.current.editCurrent())
+      else if (event.code === 'KeyE' && !event.shiftKey) {
+        run(() => {
+          const why = acting.current.editCurrent()
+          if (why !== null && tabRef.current === 'changes') setSaid(why)
+        })
+      }
     }
     window.addEventListener('keydown', on)
     return () => window.removeEventListener('keydown', on)
-  }, [])
+  }, [setSaid])
 
   const saved =
     source.state === 'saving' ? 'Saving…' : source.state === 'dirty' ? 'Unsaved' : source.state === 'failed' ? 'Not saved' : 'Saved'
@@ -2124,6 +2284,7 @@ export function Workspace({
     footed,
     tab,
     proposals: walkable.length,
+    changes: inList.length,
     suggest: {
       stops: stops.length,
       position: positionOf(stops, currentKey, currentId),
@@ -2215,6 +2376,7 @@ export function Workspace({
           baseline: wire.facts.unread ?? wire.facts.readOnly ?? wire.facts.baseline?.says ?? null,
           readOnly: wire.facts.readOnly !== null || wire.facts.unread !== null,
           outOfDate: outOfDate.length,
+          changes: listOpen ? null : inList.length,
           accepted: { count: wire.facts.accepted.length, auto: wire.facts.accepted.filter((a) => a.by === 'auto').length },
         }),
       )
@@ -2317,7 +2479,10 @@ export function Workspace({
     }
     if (item === 'pane') {
       if (value === 'pdf') showInPdf()
-      else setTab('source')
+      else setTab(value === 'changes' ? 'changes' : 'source')
+    } else if (item === 'changes') {
+      setFilter(null)
+      setTab('changes')
     } else if (item === 'reveal') {
       showInPdf()
     } else if (item === 'file') {
@@ -2369,13 +2534,13 @@ export function Workspace({
     } else if (item === 'commit') {
       void source.flush().then(() => wire.save())
     } else if (item === 'sg-next') {
-      walk(1)
+      walkHere(1)
     } else if (item === 'sg-prev') {
-      walk(-1)
+      walkHere(-1)
     } else if (item === 'sg-accept') {
-      void answerCurrent('accept')
+      void answerHere('accept')
     } else if (item === 'sg-reject') {
-      void answerCurrent('reject')
+      void answerHere('reject')
     } else if (item === 'sg-all') {
       if (proposals.some((p) => justChanged(p.id))) return LOOK_AGAIN
       /* What it says had not been on it for long enough to be read. */
@@ -2384,7 +2549,7 @@ export function Workspace({
       /* Said on the item, which the host arms before it runs; or known to compile together, whatever one of them does alone. */
       void acceptAll(allBreaks !== null || together?.state === 'ok' || together?.state === 'fixes')
     } else if (item === 'sg-edit') {
-      return editCurrent() ?? undefined
+      return editHere() ?? undefined
     } else if (item === 'parts-each') {
       void chapters.each()
     } else {
@@ -2452,6 +2617,7 @@ export function Workspace({
         theme={theme}
         suggestions={inlineBy.get(name) ?? NO_SUGGESTIONS}
         drafts={drafts.current}
+        onDraft={onDraft}
         onCloseBox={closeBox}
         onAnswerSuggestion={(key, decision, confirm, reason, asFiled) => void answerCurrent(decision, key, confirm, reason, asFiled)}
         onPlace={toPlace}
@@ -2594,7 +2760,39 @@ export function Workspace({
           </div>
         </div>
 
-        <div className={cn('min-h-0 min-w-0 flex-1 flex-col @min-[720px]:flex', tab === 'pdf' ? 'flex' : 'hidden')}>
+        {/* In the PDF's place while it is in front, so that with room for two the source is beside it for Show. */}
+        {listOpen && (
+          <ChangesPane
+            cards={cards}
+            proposals={proposals}
+            outside={proposals.length - inList.length}
+            filter={filter}
+            onFilter={setFilter}
+            heard={wire.proposalsHeard}
+            unread={wire.facts.unread}
+            readOnly={wire.facts.readOnly}
+            auto={auto}
+            busy={busy}
+            texts={texts}
+            sectionOf={sectionOf}
+            drafts={drafts.current}
+            mine={ownWords}
+            anyway={anyway?.id ?? null}
+            editingInSource={editing}
+            memory={listMemory.current}
+            control={pane}
+            onCurrent={setListAt}
+            onAnswer={answerListed}
+            canShow={canShow}
+            onShow={showListed}
+            onEdit={editListed}
+            onEdited={editedListed}
+            onDraft={draftListed}
+          >
+            {fallback && <HeaderFallback items={items} onPress={press} className="relative ml-auto shrink-0 @min-[720px]:hidden" />}
+          </ChangesPane>
+        )}
+        <div className={cn('min-h-0 min-w-0 flex-1 flex-col', tab === 'pdf' ? 'flex' : 'hidden', !listOpen && '@min-[720px]:flex')}>
           {(errors.length > 0 || (showLog && ran)) && (
             <section className="problems max-h-[40%] shrink-0 overflow-auto border-b text-[0.72rem]" aria-label="Compile errors">
               {failed && (
@@ -2725,6 +2923,15 @@ const NO_RECTS: AskedRects = { of: null, rects: [] }
 
 /** How long after a change's words became others a press on it is taken to be about the words before. */
 const JUST_CHANGED_MS = 800
+
+/** How long after an answer in the list what lands because of it is marked and not gone to, should the person have turned to the source meanwhile. */
+const QUIET_MS = 5000
+
+/** A suggestion that is no stop of the walk, with the group it is answered with, as one. */
+function aloneAs(p: Proposal, all: readonly Proposal[]): Stop {
+  const members = all.filter((one) => one.id === p.id || (p.group !== undefined && one.group === p.group))
+  return { key: stopKeyOf(p), ids: members.map((one) => one.id), file: p.file, lead: p, members }
+}
 
 /** How long a pick has to hold still before its files are compiled on their own: several ticks in a row are one selection. */
 const PICK_SETTLE_MS = 250

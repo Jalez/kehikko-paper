@@ -50,6 +50,8 @@ export interface FooterState {
    * current one or null, and whether Next just found no more.
    */
   suggest: { stops: number; position: string | null; noMore: boolean }
+  /** How many changes the list of them has; null while the list is in front. */
+  changes?: number | null
   /** What the changes are compared with, in words, or why they cannot be answered (or shown) just now. */
   baseline: string | null
   readOnly: boolean
@@ -64,6 +66,7 @@ export const FOOT = {
   MAIN: 'main',
   PREV: 'sg-prev',
   NEXT: 'sg-next',
+  CHANGES: 'changes',
 } as const
 
 /** One line cut to fit with an ellipsis. */
@@ -130,6 +133,18 @@ export function footerItems(state: FooterState): FooterItemInput[] {
       ...(q.noMore ? { result: 'No more changes' } : {}),
     })
   }
+  /* The way to the list from what counts them; not a count itself, and not there while the list is. */
+  if (state.changes) {
+    items.push({
+      kind: 'run',
+      id: FOOT.CHANGES,
+      label: 'All changes',
+      icon: 'list',
+      align: 'center',
+      tooltip: tip(state.changes === 1 ? 'The change that is waiting, in the Changes pane.' : `All ${state.changes} changes that are waiting, in one list: the Changes pane.`),
+      ...(q.stops > 0 ? { actsOn: 'suggestion' } : {}),
+    })
+  }
   if (state.baseline) {
     items.push({
       kind: 'text',
@@ -151,7 +166,7 @@ export function footerItems(state: FooterState): FooterItemInput[] {
       text: `${n} out of date`,
       level: 'warn',
       align: 'center',
-      tooltip: tip(`${n} suggestion${n === 1 ? ' was' : 's were'} made on text that has changed since. The header's Cancel out-of-date suggestions clears ${n === 1 ? 'it' : 'them'}.`),
+      tooltip: tip(`${n} suggestion${n === 1 ? ' was' : 's were'} made on text that has changed since. The Changes pane says why of each; the header's Cancel out-of-date suggestions clears ${n === 1 ? 'it' : 'them'}.`),
     })
   }
   const accepted = state.accepted

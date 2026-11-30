@@ -26,7 +26,7 @@ export const HELP = {
         'Beside an agent’s suggestion it says whether the paper compiles with it, tried in a scratch copy and never in your folder. Where it would not, Accept needs a second press; if the paper stops compiling after one, Cancel the last accepted change is offered.',
         'A change in several places has its buttons at each of them and is answered as one; the arrows on it, and Next and Previous, step through the places. Edit the new words and Accept my version stands beside Accept as suggested; Esc or a click elsewhere leaves editing and keeps what you typed.',
         'Decline on an agent’s suggestion asks why, right there on its tag: write a line and press Enter, or press Enter or Decline again to decline without one. What was declined, set aside or withdrawn stays listed over the source for an hour, with Show to go back to it.',
-        'View holds Source or PDF, the chapter to open, Auto accept changes, Jump to next change, Show changes as suggested (to read without what leaves), and the compile log. Go lists every file and its sections. Run holds Compile and Commit.',
+        'View holds Source, Changes (every change waiting, in one list) or PDF, the chapter to open, Auto accept changes, Jump to next change, Show changes as suggested (to read without what leaves), and the compile log. Go lists every file and its sections. Run holds Compile and Commit.',
         'With no paper yet, start one from a template (Article, IEEE conference, Report or thesis) or copy a folder on this computer.',
         'Commit commits what you accepted, with the reasons, and leaves out what still waits for review. It never pushes.',
       ],

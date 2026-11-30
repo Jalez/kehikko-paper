@@ -753,6 +753,52 @@ cut into what is the same and what is not:
 nothing of what leaves; it is off every time Paper opens. A suggestion that is out
 of date is marked where it was, as before, and no diff of it is guessed.
 
+### Every change in one list: the Changes pane
+
+(2.26.0, #90.) *Source · Changes · PDF*. Every change waiting on the paper, once
+each: suggestions, changes in the files, new and deleted files, the ones that are
+out of date with why in words, and of several versions of one passage all of them,
+of which the source draws one. Opened from the pane switch, or with *All changes*
+beside the footer's count. It is in the PDF's place, so that where there is room for
+two panes (720 pixels) the source is beside it.
+
+It is a view and nothing else (`src/change-list.ts`, pure; `src/changes-pane.tsx`):
+no store, no route, no second way to answer. What differs is drawn by what draws it
+in the source (`src/editor/drawn.ts`): the same segments, order, marks and words for
+a screen reader. With it: one line before and after, the file, the section and the
+line, the reason, who, whether it compiles, *Removed 4 words, added 6* (or *Removes
+only*, *Adds only*), and *text moves from here* / *to here* where 40 characters or
+more leave one place of a group and come in another.
+
+- **What goes together is one card**: a group with its places in reading order, and
+  changes whose words overlap, as versions. A card is never split, by a filter
+  neither. Accept at any place takes the group; *Decline all 3 versions* says what it
+  takes with it.
+- **Out of date**: the passage it quoted against what it would have said, as they were
+  kept; Accept is off, Decline is not. One place out of date holds its group back.
+- **Answering** is the page's one answer (`answerCurrent`), as from a tag, the header
+  or a key, with every check that has: the words seen, the press that follows a change
+  of words, *Accept anyway*, the file saved first. A row that went up because the one
+  above it was answered takes no press for half a second.
+- **Edit** opens the whole new text in a box in the row. It is the same draft as in the
+  source: typed in one, shown in the other, and one box at a time.
+- **The source is not moved**: not by opening the list, an answer, what lands because
+  of one, or what arrives while the list is in front. *Show in the source* goes there
+  (and to that version), and keeps the list where the source is beside it.
+- **Keys**: one row is current and in the tab order with its buttons. `↑` `↓` `Home`
+  `End` go between rows; `⌥]` `⌥[`, `⌥↵`, `⌥⇧↵` and `⌥E` are the row's while the list
+  is in front and the person is not in the source beside it, and so are the header's
+  items. After an answer, here or anywhere, the focus goes to the next row and not to
+  its button.
+- **Which are listed**: the files shown (a part pick narrows it, and says how many it
+  leaves out), all or one of *Suggested*, *In the files*, *Out of date*, with how many.
+- **Long**: what leaves and comes is whole; more than 600 characters that stay are
+  folded to their ends, and a new file to its first 3,000, until pressed. Hundreds of
+  rows are drawn 40 at a time, and one further down is gone to at once. Rows that come
+  or go above what is being read move nothing on the screen.
+
+The host's find bar does not search it.
+
 ### What the baseline is
 
 - **In a git work tree where the paper is tracked** (`main.tex` is in the index
@@ -1087,6 +1133,7 @@ How a person reaches each action:
   as declined by the author, and `list_proposals` says *superseded*. Other
   suggestions tied to the item only through those stay pending, moved onto the
   file as it now is. *Cancel change* on the item still declines every version.
+- **In the Changes pane**, every change there is, each with the same answers: see above.
 - **In the header**, only the walk is pinned: `sg-prev`, `sg-next`. Accept,
   Reject and Edit are in the Run menu (under *Suggestions*), with their keys,
   and run the same functions as the tag's buttons: Run menu, then the item
@@ -1137,7 +1184,7 @@ ticketed). See above.
 
 ## The controls are the container's menus
 
-The page has no toolbar. What used to be one — the Source / PDF tabs, the
+The page has no toolbar. What used to be one — the Source / PDF tabs (and since 2.26.0 Changes), the
 section list, the picked parts' file tabs, Compile, *Show in PDF*, Commit, the
 Auto tick, the log, "chapter of" — is declared to the host
 (`kehikot.header`, `src/header.ts`) and drawn in the container's own header
@@ -1146,7 +1193,7 @@ over the editor names the file, whether it is saved, and the section and page.
 
 | item | kind | menu | |
 |---|---|---|---|
-| `pane` | switch | View | Source / PDF. Choosing PDF shows the caret's line there |
+| `pane` | switch | View | Source / Changes / PDF. Changes is every change in one list; choosing PDF shows the caret's line there |
 | `file` | switch | View | the picked parts' chapters, when more than one is picked |
 | `chapter` | switch | View | which part the open file is the chapter of |
 | `auto` | toggle | View | accept suggestions as they arrive. Person-only |
@@ -1277,5 +1324,6 @@ latex/               the parser, labels, bibliography, proposals, diff
 proposals.ts, git.ts suggestions in memory; commits
 took.ts              the suggestions accepted lately, kept so the last can be put back exactly
 src/                 the page: workspace.tsx, editor/, pdf/, the hooks
+src/change-list.ts   every change waiting, as the Changes pane lists it (pure); changes-pane.tsx draws it
 src/focus.ts         the paper narrowed to the picked parts of the epic (pure)
 ```
