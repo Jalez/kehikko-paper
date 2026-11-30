@@ -12,7 +12,8 @@ import { forgetReview } from '../review.ts'
  * first on PATH, that stops where LaTeX would on the two mistakes of #90 — a
  * heading whose brace is not closed, a list without `\item` — and on an
  * `\includegraphics` of a file that is not there. It writes down every run and
- * the folder it was made in.
+ * the folder it was made in, and finishes none while it is held (`hold`): how
+ * long a run takes is then the test's to say, and not the machine's.
  */
 const FAKE = `#!/bin/sh
 while [ $# -gt 1 ]; do
@@ -21,6 +22,7 @@ while [ $# -gt 1 ]; do
 done
 case "$OUT" in */check/*) LOG="\${OUT%/check/*}/runs";; *) LOG="$OUT/../runs";; esac
 echo "$(/bin/pwd)" >> "$LOG"
+while [ -e "\${LOG%runs}hold" ]; do /bin/sleep 0.01; done
 ALL="$OUT/all.tex"
 /bin/cat "$1" > "$ALL"
 for F in $(/usr/bin/sed -n 's/.*\\\\input{\\([a-z/]*\\)}.*/\\1/p' "$1"); do /bin/cat "$F.tex" >> "$ALL" || exit 1; done
@@ -47,6 +49,9 @@ export interface Desk {
   runs(): string[]
   disk(file?: string): string
   write(file: string, text: string): void
+  /** No run finishes from now on, until it is let go. */
+  hold(): void
+  letGo(): void
   close(): Promise<void>
 }
 
@@ -67,6 +72,7 @@ export function desk(): Desk {
   forgetAllProposals()
   forgetReview(project, epic)
   const log = join(buildDir(paper), 'runs')
+  const held = join(buildDir(paper), 'hold')
   return {
     project,
     paper,
@@ -74,7 +80,13 @@ export function desk(): Desk {
     runs: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []),
     disk: (file = 'main.tex') => readFileSync(join(paper, file), 'utf8'),
     write: (file, text) => writeFileSync(join(paper, file), text),
+    hold() {
+      mkdirSync(buildDir(paper), { recursive: true })
+      writeFileSync(held, '')
+    },
+    letGo: () => rmSync(held, { force: true }),
     async close() {
+      rmSync(held, { force: true })
       forgetBuilds()
       await forgetChecks()
       process.env.PATH = pathWas
