@@ -23,6 +23,7 @@ export const HELP = {
         'Type in the source. A pause, or Command-S, saves the file and the PDF follows.',
         'Select some source and choose PDF, or Show this line in the PDF, to see where it came out; press the PDF to go to the line it came from.',
         'For each change: Show new or Show old, then Accept change or Cancel change. Enter and Esc answer the one in front; Next and Previous go across files.',
+        'Beside an agent’s suggestion it says whether the paper compiles with it, tried in a scratch copy and never in your folder. Where it would not, Accept needs a second press; if the paper stops compiling after one, Cancel the last accepted change is offered.',
         'A change in several places has its buttons at each of them and is answered as one; the arrows on it, and Next and Previous, step through the places. Edit the new words and Accept my version stands beside Accept as suggested; Esc or a click elsewhere leaves editing and keeps what you typed.',
         'Decline on an agent’s suggestion asks why, right there on its tag: write a line and press Enter, or press Enter or Decline again to decline without one. What was declined, set aside or withdrawn stays listed over the source for an hour, with Show to go back to it.',
         'View holds Source or PDF, the chapter to open, Auto accept changes, Jump to next change, and the compile log. Go lists every file and its sections. Run holds Compile and Commit.',
@@ -35,7 +36,7 @@ export const HELP = {
       points: [
         'Read the paper: list_papers, list_sections, read_paper and read_source.',
         'Suggest a change with propose_edit, saying why; revise or withdraw it with revise_edit and withdraw_edit, and give the reason for a change made in the files with explain_change.',
-        'Read what became of a suggestion with list_proposals, including the reason you gave for declining it; the agent that suggested it is also told when its session can be reached.',
+        'Read what became of a suggestion with list_proposals, including the reason you gave for declining it and, once it is known, whether the paper compiles with one that is waiting; the agent that suggested it is also told when its session can be reached.',
         'Press Compile. An agent cannot accept or cancel a change, turn on Auto accept, or commit.',
       ],
     },
@@ -43,7 +44,8 @@ export const HELP = {
       title: 'Rules',
       points: [
         'A paper is a folder with a main.tex in it, under the project’s .kehikot/paper folder, named for its epic.',
-        'Any change to a file Paper shows is a change to review, whoever made it. Nothing an agent suggests is in the file until you accept it, and what you accept is the words you were shown: if they changed meanwhile, you are shown the new ones first. Auto accept takes what arrives without showing it.',
+        'Any change to a file Paper shows is a change to review, whoever made it. Nothing an agent suggests is in the file until you accept it, and what you accept is the words you were shown: if they changed meanwhile, you are shown the new ones first.',
+        'Auto accept takes what arrives without showing it, except a suggestion that would stop the paper compiling: that waits for you.',
         'If the file changed on disk while you typed, nothing is written over it: you choose Take the disk’s or Keep mine.',
         'Compiling needs a LaTeX engine; without one the PDF side offers to install one.',
       ],

@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
+import { touched } from '../news.ts'
 import { onProjectLeft } from '../stale.ts'
 import { MAIN, hashesOf, paperRoot, projectOf, readPaper } from '../store.ts'
 import {
@@ -58,6 +59,7 @@ import { canFetchBiber, managed } from './install.ts'
 import { biberAbsent, biberAdvice, biberMismatch, biberOffer, noBiber, problemsFrom, tailOf, type BiberMismatch, type Problem } from './log.ts'
 import { DRIVER, KEPT_PARTS, driverText, isIntermediate, onlyLine, planOf, toEvict, unresolved, type Plan } from './part.ts'
 import { BIBER_VERSION, BUNDLE_BIBLATEX } from './toolchain.ts'
+import { inputsKey, inputsOf, remember } from './verdicts.ts'
 import {
   forward,
   pageMap,
@@ -201,6 +203,8 @@ interface Meta {
   map: Record<string, PageSpan[]>
   /** A hash of the intermediates this build left in `good/aux/`. Absent when it left none. */
   aux?: string
+  /** Everything this PDF was made from, as one name (`inputsKey`). Absent from a build older than that. */
+  inputs?: string
 }
 
 /** A part's own last good build: a `Meta`, and what it was made of. */
@@ -271,7 +275,7 @@ export interface BuildStatus {
   } | null
 }
 
-interface Job {
+export interface Job {
   generation: number
   child: ChildProcess | null
   tail: Promise<unknown>
@@ -284,11 +288,63 @@ interface Job {
 
 const jobs = new Map<string, Job>()
 
+export function newJob(): Job {
+  return { generation: 0, child: null, tail: Promise.resolve(), running: false, last: null, table: null, parts: new Map() }
+}
+
 function jobFor(key: string): Job {
   let job = jobs.get(key)
-  if (!job) jobs.set(key, (job = { generation: 0, child: null, tail: Promise.resolve(), running: false, last: null, table: null, parts: new Map() }))
+  if (!job) jobs.set(key, (job = newJob()))
   return job
 }
+
+/*
+ * How many compiles the person has asked for are waiting or running, of any
+ * paper. The checks of suggestions (`check.ts`) are queued behind them: told
+ * here when the first begins, so that a check in flight makes way, and when the
+ * last is over.
+ */
+let building = 0
+const onBuilding = new Set<() => void>()
+
+export function isBuilding(): boolean {
+  return building > 0
+}
+
+/** Hear of the person's compiles beginning and being over. */
+export function onBuilds(listener: () => void): void {
+  onBuilding.add(listener)
+}
+
+function began(): void {
+  building += 1
+  if (building === 1) for (const listener of onBuilding) listener()
+}
+
+function over(): void {
+  building -= 1
+  if (building > 0) return
+  for (const listener of onBuilding) listener()
+  /* Whether the paper compiles is part of what a page watching it is told (`broke`). */
+  touched()
+}
+
+/** What the last PDF of a paper was made from, as one name. Null when there is none, or it is of a build that did not say. */
+export function goodInputs(root: string): string | null {
+  const dir = buildDir(root)
+  let at: number
+  try {
+    at = statSync(join(dir, 'good', META)).mtimeMs
+  } catch {
+    return null
+  }
+  const had = goodKept.get(dir)
+  if (had?.at === at) return had.inputs
+  const inputs = readMeta(dir)?.inputs ?? null
+  goodKept.set(dir, { at, inputs })
+  return inputs
+}
+const goodKept = new Map<string, { at: number; inputs: string | null }>()
 
 /**
  * The build folder for a paper, from its real path.
@@ -310,7 +366,7 @@ function executable(path: string): boolean {
   }
 }
 
-function names(dir: string): string[] {
+export function names(dir: string): string[] {
   try {
     return readdirSync(dir)
   } catch {
@@ -323,9 +379,16 @@ function texLive(): string[] {
   return texLiveDirs(names)
 }
 
+let stood: Engine[] | null = null
+
+/** For tests: these are the engines of this machine, until null. */
+export function setEngines(these: Engine[] | null): void {
+  stood = these
+}
+
 /** The engines on this machine. Looked for on every ask: installing one should not need a restart. */
 export function engines(): Engine[] {
-  return findEngines(executable, process.env, { dirs: texLive(), tectonic: managed().tectonic })
+  return stood ?? findEngines(executable, process.env, { dirs: texLive(), tectonic: managed().tectonic })
 }
 
 function readMeta(dir: string): Meta | null {
@@ -374,6 +437,15 @@ export function buildStatus(epic: string, project: string | null): BuildStatus |
  * sentence in it.
  */
 export async function compile(epic: string, project: string | null): Promise<BuildStatus | null> {
+  began()
+  try {
+    return await compiled(epic, project)
+  } finally {
+    over()
+  }
+}
+
+async function compiled(epic: string, project: string | null): Promise<BuildStatus | null> {
   const root = paperRoot(epic, project)
   if (!root) return null
   const job = jobFor(root)
@@ -419,9 +491,16 @@ async function once(
       return ''
     }
   })()
-  const chosen = chooseEngine(engines(), namedEngine(source), needsBiber(source))
+  const found = engines()
+  const chosen = chooseEngine(found, namedEngine(source), needsBiber(source))
   if (!chosen.ok) return job.last
   const engine = chosen.engine
+  /* Named before the engine reads a byte, so that a file that moves meanwhile makes this run of another name. */
+  const named = () => {
+    const all = inputsOf(root)
+    return all && inputsKey(all, found)
+  }
+  const inputs = named()
 
   const dir = buildDir(root)
   const work = join(dir, 'work')
@@ -446,11 +525,81 @@ async function once(
   const went = await runAll(runsFor(engine, MAIN, work), root, engine, started, job, superseded, { root, project, biber: needsBiber(source) })
   if (went === 'superseded') return job.last
   if ('error' in went) return failed(engine, started, `${engine.name} could not be started: ${went.error}`)
-  const { output, timedOut, code, fetching, places, confined } = went
+  const { output, timedOut, confined } = went
 
+  const judged = judge({ engine, went, work, root, at: root, files: paper?.files ?? [MAIN] })
+  const { ok, made, problems, mismatch, fetchable } = judged
+  /* Of that name only if nothing moved while the engine read it. */
+  const steady = inputs !== null && named() === inputs
+  if (steady && !timedOut && !unfetched(output)) {
+    remember(inputs, { ok, error: ok ? null : firstError(problems), why: null, ms: Date.now() - started, missing: ok ? [] : missingOf(output, root) })
+  }
+  if (ok) {
+    try {
+      const pdf = readFileSync(made)
+      const id = createHash('sha256').update(pdf).digest('hex').slice(0, 16)
+      let pages: number | null = null
+      let map: Record<string, PageSpan[]> = {}
+      const sync = join(work, SYNC)
+      if (existsSync(sync)) {
+        const table = tableFrom(sync)
+        if (table) {
+          pages = table.pages
+          map = pageMap(table, root)
+          job.table = { id, table }
+        }
+        renameSync(sync, join(dir, 'good', SYNC))
+      } else {
+        rmSync(join(dir, 'good', SYNC), { force: true })
+        job.table = null
+      }
+      renameSync(made, join(dir, 'good', PDF))
+      /* After the PDF, which is what this run was for: a build whose
+         intermediates could not be kept is still a build, and only the parts
+         compiled on their own go without. */
+      const aux = keepIntermediates(work, join(dir, 'good'))
+      const meta: Meta = { id, at: Date.now(), pages, engine: engine.name, hashes, map, ...(aux ? { aux } : {}), ...(steady ? { inputs } : {}) }
+      const scratch = join(dir, 'good', `${META}.tmp`)
+      writeFileSync(scratch, JSON.stringify(meta))
+      renameSync(scratch, join(dir, 'good', META))
+    } catch (error) {
+      return failed(engine, started, `The PDF was made and could not be kept: ${(error as Error).message}`)
+    }
+  }
+
+  return {
+    ok,
+    at: Date.now(),
+    ms: Date.now() - started,
+    engine: engine.name,
+    timedOut,
+    problems,
+    tail: tailOf(output),
+    biber: !ok && mismatch ? { ...mismatch, fetchable } : null,
+    confined,
+  }
+}
+
+/** What `runAll` answers when it ran to an end. */
+export type Went = Exclude<Awaited<ReturnType<typeof runAll>>, 'superseded' | { error: string }>
+
+/**
+ * What a run of the whole paper came to: whether there is a PDF, and what the
+ * engine said. One reading of it, for the person's compile and for the check of
+ * a suggestion, so the two cannot disagree about what compiles.
+ *
+ * @param at where the engine ran: the paper's folder, or a copy of it
+ */
+export function judge({ engine, went, work, root, at, files }: { engine: Engine; went: Went; work: string; root: string; at: string; files: readonly string[] }): {
+  ok: boolean
+  made: string
+  problems: Problem[]
+  mismatch: BiberMismatch | null
+  fetchable: boolean
+} {
+  const { output, timedOut, code, fetching, places } = went
   const resolve = (name: string): string | null => {
-    const files = paper?.files ?? [MAIN]
-    const plain = (relativeInput(name, root) ?? name).replace(/^\.\//, '')
+    const plain = (relativeInput(name, root) ?? relativeInput(name, at) ?? name).replace(/^\.\//, '')
     return files.find((file) => file === plain || file === `${plain}.tex`) ?? null
   }
   const log = logOf(join(work, 'main.log'))
@@ -483,38 +632,7 @@ async function once(
   const made = join(work, PDF)
   const ok = !timedOut && code === 0 && existsSync(made)
   if (!ok && places) problems.unshift(...outside([output, log, logOf(join(work, 'main.blg'))].join('\n'), root, places))
-  if (ok) {
-    try {
-      const pdf = readFileSync(made)
-      const id = createHash('sha256').update(pdf).digest('hex').slice(0, 16)
-      let pages: number | null = null
-      let map: Record<string, PageSpan[]> = {}
-      const sync = join(work, SYNC)
-      if (existsSync(sync)) {
-        const table = tableFrom(sync)
-        if (table) {
-          pages = table.pages
-          map = pageMap(table, root)
-          job.table = { id, table }
-        }
-        renameSync(sync, join(dir, 'good', SYNC))
-      } else {
-        rmSync(join(dir, 'good', SYNC), { force: true })
-        job.table = null
-      }
-      renameSync(made, join(dir, 'good', PDF))
-      /* After the PDF, which is what this run was for: a build whose
-         intermediates could not be kept is still a build, and only the parts
-         compiled on their own go without. */
-      const aux = keepIntermediates(work, join(dir, 'good'))
-      const meta: Meta = { id, at: Date.now(), pages, engine: engine.name, hashes, map, ...(aux ? { aux } : {}) }
-      const scratch = join(dir, 'good', `${META}.tmp`)
-      writeFileSync(scratch, JSON.stringify(meta))
-      renameSync(scratch, join(dir, 'good', META))
-    } catch (error) {
-      return failed(engine, started, `The PDF was made and could not be kept: ${(error as Error).message}`)
-    }
-  } else if (!problems.some((one) => one.severity === 'error')) {
+  if (!ok && !problems.some((one) => one.severity === 'error')) {
     problems.unshift({
       severity: 'error',
       file: null,
@@ -522,18 +640,28 @@ async function once(
       message: sandboxDenied(engine.name, output, places) ?? `${engine.name} stopped without making a PDF and without naming an error. Its last words are below.`,
     })
   }
+  return { ok, made, problems, mismatch, fetchable }
+}
 
-  return {
-    ok,
-    at: Date.now(),
-    ms: Date.now() - started,
-    engine: engine.name,
-    timedOut,
-    problems,
-    tail: tailOf(output),
-    biber: !ok && mismatch ? { ...mismatch, fetchable } : null,
-    confined,
-  }
+/** The first error, in one line: where it is and what the engine said. */
+export function firstError(problems: readonly Problem[]): string | null {
+  const first = problems.find((one) => one.severity === 'error')
+  if (!first) return null
+  const where = first.file ? `${first.file}${first.line === null ? '' : `, line ${first.line}`}: ` : first.line === null ? '' : `line ${first.line}: `
+  return `${where}${first.message}`
+}
+
+/** Whether a run went without a package because it could not be fetched: no network, not the paper. */
+export function unfetched(output: string): boolean {
+  return /failure fetching "[^"]*" from network|please check your network connection|error sending request for url/.test(output)
+}
+
+/** The places the files an engine did not find would be, for noticing that one has come. */
+export function missingOf(output: string, root: string): string[] {
+  return notFound(output).flatMap((name) => {
+    const base = isAbsolute(name) ? name : join(root, name)
+    return TRIED.map((ext) => base + ext).filter((path) => !existsSync(path))
+  })
 }
 
 /**
@@ -543,7 +671,7 @@ async function once(
  * cached-only-then-fetching pair for Tectonic, the same child a newer request
  * kills.
  */
-async function runAll(
+export async function runAll(
   runs: readonly Run[],
   cwd: string,
   engine: Engine,
@@ -632,7 +760,7 @@ export function cacheDir(): string {
   return join(tmpdir(), 'kehikot-paper', 'tex-cache')
 }
 
-function real(path: string): string | null {
+export function real(path: string): string | null {
   try {
     return realpathSync(path)
   } catch {
@@ -882,7 +1010,7 @@ function outside(output: string, root: string, places: Places): Problem[] {
   return out
 }
 
-function logOf(path: string): string {
+export function logOf(path: string): string {
   try {
     return readFileSync(path, 'latin1').slice(0, 2_000_000)
   } catch {
@@ -965,7 +1093,7 @@ function failed(engine: Engine, started: number, why: string): BuildStatus['last
  * the other two writing into a build folder the next compile has already
  * emptied.
  */
-function stop(child: ChildProcess | null): void {
+export function stop(child: ChildProcess | null): void {
   if (!child || child.pid === undefined || child.exitCode !== null) return
   try {
     process.kill(-child.pid, 'SIGKILL')
@@ -1234,6 +1362,20 @@ export async function compilePart(
   files: readonly string[],
   ask: { full?: boolean; force?: boolean } = {},
 ): Promise<{ build: BuildStatus; part: PartStatus | null } | null> {
+  began()
+  try {
+    return await compiledPart(epic, project, files, ask)
+  } finally {
+    over()
+  }
+}
+
+async function compiledPart(
+  epic: string,
+  project: string | null,
+  files: readonly string[],
+  ask: { full?: boolean; force?: boolean },
+): Promise<{ build: BuildStatus; part: PartStatus | null } | null> {
   const root = paperRoot(epic, project)
   if (!root) return null
   const job = jobFor(root)
@@ -1307,6 +1449,23 @@ function sameHashes(a: Record<string, string>, b: Record<string, string>): boole
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
 }
 
+/** A folder's entries as links into `tree`, but for the folders in `real`, which are real folders of links, and the files in `without`, which are left out. */
+export function linked(root: string, tree: string, real: ReadonlySet<string>, without: ReadonlySet<string> = new Set()): void {
+  const link = (at: string, depth: number): void => {
+    for (const name of names(join(root, at))) {
+      /* Dot-entries are a repository's and an editor's; no paper names one. */
+      if (name.startsWith('.')) continue
+      const here = at ? join(at, name) : name
+      if (without.has(here)) continue
+      if (real.has(here) && depth < 6) {
+        mkdirSync(join(tree, here), { recursive: true })
+        link(here, depth + 1)
+      } else symlinkSync(join(root, here), join(tree, here))
+    }
+  }
+  link('', 0)
+}
+
 /**
  * The paper's folder, mirrored with links, for an engine that reads nowhere else.
  *
@@ -1325,18 +1484,7 @@ function mirror(root: string, tree: string, aux: string, only: readonly string[]
   const kept = filesUnder(aux)
   const real = new Set<string>()
   for (const name of kept) for (let dir = dirname(name); dir !== '.'; dir = dirname(dir)) real.add(dir)
-  const link = (at: string, depth: number): void => {
-    for (const name of names(join(root, at))) {
-      /* Dot-entries are a repository's and an editor's; no paper names one. */
-      if (name.startsWith('.')) continue
-      const here = at ? join(at, name) : name
-      if (real.has(here) && depth < 6) {
-        mkdirSync(join(tree, here), { recursive: true })
-        link(here, depth + 1)
-      } else symlinkSync(join(root, here), join(tree, here))
-    }
-  }
-  link('', 0)
+  linked(root, tree, real)
   for (const name of kept) {
     const to = join(tree, name.startsWith('main.') ? `${DRIVER}${name.slice('main'.length)}` : name)
     mkdirSync(dirname(to), { recursive: true })

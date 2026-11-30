@@ -772,6 +772,13 @@ export function cancelAccepted(ctx: Ctx, n: number): { ok: true } | { ok: false;
   return { ok: true }
 }
 
+/** Accepted suggestions were taken back whole (`took.ts`): they are off the list, and out of the next commit's message. */
+export function markCancelled(project: string, epic: string, ids: readonly string[]): void {
+  const s = stateOf(project, epic)
+  for (const one of s.accepted) if (ids.includes(one.id)) one.cancelled = true
+  keepState(project, epic)
+}
+
 /** Accepted changes not yet in a commit, oldest first (not those cancelled since). */
 export function acceptedSinceCommit(project: string, epic: string): Accepted[] {
   return stateOf(project, epic).accepted.filter((r) => !r.committed && !r.cancelled)

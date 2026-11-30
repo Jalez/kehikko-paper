@@ -212,6 +212,8 @@ export interface Outcome {
    * Set aside by that decision, not declined: nobody said no to this one.
    */
   supersededBy?: string
+  /** An accepted suggestion only: when the person took it back because the paper did not compile after it (`took.ts`). */
+  undoneAt?: number
   /** Where it was in its file when it was answered (bytes), so the page can go back to the passage. */
   from?: number
   /** The whole passage the filer quoted, as `replace` is the whole of what it proposed: a pair a person can read. */
@@ -302,6 +304,14 @@ export function setDeclinedReason(
   })
   outcomes.set(at, next)
   return { ok: true, changed }
+}
+
+/** The person took these accepted suggestions back: said to the agent that filed them, in `list_proposals`. */
+export function noteUndone(project: string, epic: string, ids: readonly string[]): void {
+  const at = key(project, epic)
+  const list = outcomes.get(at) ?? []
+  if (!list.some((o) => ids.includes(o.id))) return
+  outcomes.set(at, list.map((o) => (ids.includes(o.id) && o.state === 'accepted' ? { ...o, undoneAt: Date.now() } : o)))
 }
 
 /** How long a declined suggestion stays listed in the page, where its reason can still be written. */

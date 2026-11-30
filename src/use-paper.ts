@@ -8,9 +8,10 @@ import { pdfFind } from './pdf/finding.ts'
 const AS_WRITTEN: KeptCodec<string> = { read: (state) => state, write: (state) => state }
 
 import type { Standing } from '../git.ts'
-import type { Proposal } from '../latex/propose.ts'
+import type { Check, Proposal } from '../latex/propose.ts'
 import { seenOf } from '../latex/seen.ts'
 import type { Paper } from '../store.ts'
+import type { Broke } from '../took.ts'
 import { json, knownAs, post, standIn, standingIn } from './api.ts'
 import { headerDrawn, rememberHeaderDrawn } from './header-fallback.tsx'
 import { useChanges } from './use-changes.ts'
@@ -94,6 +95,10 @@ export interface ReviewFacts {
   untracked: { file: string; why: string }[]
   /** Suggestions declined, set aside or withdrawn lately, newest first, with the reason given for a declined one ('' for none). */
   declined: Declined[]
+  /** Whether the paper compiles with every suggestion accepted together. Null when nothing is said of it. */
+  together: Check | null
+  /** The last accept, when the paper compiled before it and does not now. */
+  broke: Broke | null
 }
 
 /** What became of an answer: what is still waiting, whether it was taken, and whether it was not because the words are others now. */
@@ -101,6 +106,8 @@ export interface Answered {
   left: Proposal[]
   ok: boolean
   changed: boolean
+  /** Not taken, because the paper would not compile with it: the sentence. A second press takes it anyway. */
+  breaks: string | null
 }
 
 /** One suggestion the person declined, as the page lists it while a reason can still be given. */
@@ -123,7 +130,7 @@ export interface Declined {
   from?: number
 }
 
-const NO_FACTS: ReviewFacts = { auto: false, jump: true, readOnly: null, baseline: null, accepted: [], untracked: [], declined: [] }
+const NO_FACTS: ReviewFacts = { auto: false, jump: true, readOnly: null, baseline: null, accepted: [], untracked: [], declined: [], together: null, broke: null }
 
 function factsOf(body: Record<string, unknown>): ReviewFacts | null {
   if (typeof body.auto !== 'boolean') return null
@@ -135,6 +142,8 @@ function factsOf(body: Record<string, unknown>): ReviewFacts | null {
     accepted: Array.isArray(body.accepted) ? (body.accepted as ReviewFacts['accepted']) : [],
     untracked: Array.isArray(body.untracked) ? (body.untracked as ReviewFacts['untracked']) : [],
     declined: Array.isArray(body.declined) ? (body.declined as Declined[]) : [],
+    together: (body.together as Check | null | undefined) ?? null,
+    broke: (body.broke as Broke | null | undefined) ?? null,
   }
 }
 
@@ -454,6 +463,10 @@ export function usePaper(framed: boolean) {
          * saved, from the list as it then is. Left out: the list as it is drawn when this is called.
          */
         seen?: (now: readonly Proposal[]) => Record<string, string>
+        /** The person has been told that the paper would not compile with it, and pressed again. */
+        anyway?: boolean
+        /** Accepted with others, with one press: taken back with one too. */
+        batch?: string
       } = {},
     ): Promise<Answered | null> => {
       const paper = showing.current
@@ -476,6 +489,8 @@ export function usePaper(framed: boolean) {
             seen: options.seen ? options.seen(latest.current) : drawn,
             ...(options.replaces && Object.keys(options.replaces).length ? { replaces: options.replaces } : {}),
             ...(options.confirm ? { confirm: true } : {}),
+            ...(options.anyway ? { anyway: true } : {}),
+            ...(options.batch ? { batch: options.batch } : {}),
             ...(decision === 'reject' && options.reason ? { reason: options.reason } : {}),
           },
         )
@@ -485,7 +500,7 @@ export function usePaper(framed: boolean) {
         if (next) setFacts(next)
         if (body.paper) setPaper(body.paper as Paper)
         setSaid(body.ok === true ? String(body.said ?? '') : String(body.error ?? 'That suggestion was not answered.'))
-        return left ? { left, ok: body.ok === true, changed: body.changed === true } : null
+        return left ? { left, ok: body.ok === true, changed: body.changed === true, breaks: body.breaks === true ? String(body.says ?? body.error ?? '') : null } : null
       } catch (e) {
         setSaid(`That suggestion could not be answered: ${(e as Error).message}`)
         return null
@@ -547,7 +562,8 @@ export function usePaper(framed: boolean) {
     }
   }, [askAgain])
 
-  const acceptAll = useCallback(async (): Promise<void> => {
+  /** @param anyway the person was told that the paper would not compile with them, or that it compiles with all of them together */
+  const acceptAll = useCallback(async (anyway = false): Promise<void> => {
     /* By id, from the list as it stood when the button was pressed: accepting
        one can drop another, and a suggestion that arrives mid-way was not what
        the person said yes to. */
@@ -555,15 +571,19 @@ export function usePaper(framed: boolean) {
     const asked = list.filter((p) => !p.held && p.kind !== 'deleted').map((p) => p.id)
     let left: Proposal[] = list
     let changed = 0
+    let breaks = 0
+    const batch = `all-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
     for (const id of asked) {
       if (!left.some((p) => p.id === id)) continue
       /* As they were when it was pressed, every one: a revision that comes while they are being taken is left. */
-      const after = await answerOne(id, 'accept', { seen: () => seenOf(list, id) })
+      const after = await answerOne(id, 'accept', { seen: () => seenOf(list, id), anyway, batch })
       if (!after) return
       if (after.changed) changed += 1
+      if (after.breaks !== null) breaks += 1
       left = after.left
     }
     if (changed) setSaid(`${changed === 1 ? 'One change was' : `${changed} changes were`} left: changed while the rest were being accepted. Look at ${changed === 1 ? 'it' : 'them'} again.`)
+    else if (breaks) setSaid(`${breaks === 1 ? 'One change was' : `${breaks} changes were`} left: the paper would not compile with ${breaks === 1 ? 'it' : 'them'}.`)
   }, [answerOne])
 
   /** Commit the paper to its own repository. The files are already written; this is the history. */
