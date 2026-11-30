@@ -724,6 +724,19 @@ describe('the source is left alone', () => {
     expect(kept).toBe(0)
   })
 
+  test('nor is it held anywhere once the list is left', async () => {
+    many()
+    await open(3)
+    press('pane', 'source')
+    await wait(60)
+    kept = 0
+    propose('The frist', 'The first', { agent: 'late' })
+    await hear()
+    await waitFor(() => expect(all('.cm-content [data-sugg-tag]')).toHaveLength(4))
+    await wait(60)
+    expect(kept).toBe(0)
+  })
+
   test('what is declined in the list joins what is listed over the source when the list is left', async () => {
     const [a, b] = many()
     elsewhere(a!.id, 'reject')
