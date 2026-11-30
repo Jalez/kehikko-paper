@@ -1,10 +1,12 @@
 import { StreamLanguage } from '@codemirror/language'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { historyField } from '@codemirror/commands'
-import { EditorSelection, EditorState, Prec, StateEffect, StateField, Transaction, type Extension } from '@codemirror/state'
+import { EditorSelection, EditorState, Prec, StateEffect, StateField, Transaction, type Extension, type Range, type Text } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import CodeMirror, { ExternalChange, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react'
+
+import { changesBetween, rewrapped, surroundings } from '../../latex/changes.ts'
 
 /**
  * The `.tex` file, in an editor.
@@ -66,18 +68,18 @@ export interface EditorProps {
   /** A range somebody ELSE pointed at — a note's anchor, a question's — drawn without touching the selection. */
   mark: { from: number; to: number } | null
   /**
-   * Suggestions drawn IN the text, where they sit: the passage marked, and
-   * either left as it is (`after: false`) or shown as it would read with the
-   * change (`after: true`) — the document itself is never touched. Only
-   * content is drawn here: the mark, the toggle between the two readings, the
-   * agent's reason and the author's edit field. Answering one is the host's
-   * header, not a button in this page.
+   * Changes drawn IN the text, where they sit, as what differs (2.25.0): the
+   * words that leave struck through where they stand, the words that come after
+   * them, and the rest of the passage as it is. The document itself is never
+   * touched: what it holds is marked, and what it does not is a widget. With
+   * `after` the passage is the author's edit box instead, and with `clean` it
+   * reads as suggested.
    */
   suggestions?: readonly InlineSuggestion[]
   /** The author's drafts of suggested text, by suggestion id: read when a field is drawn, written as it is typed. */
   drafts?: Map<string, string>
-  /** Switch a suggestion (by stop key) between the current and the proposed reading. */
-  onToggleSuggestion?(key: string): void
+  /** Put the edit box of a suggestion away. What was typed in it is kept. */
+  onCloseBox?(id: string): void
   /** Accept change / Cancel change on a tag: answers THAT suggestion (its group, by stop key), not the current one. `confirm` is said by the second press that deletes a new file. */
   /** `asFiled`: Accept as the agent suggested it, without what the author typed. */
   onAnswerSuggestion?(key: string, decision: 'accept' | 'reject', confirm?: boolean, reason?: string, asFiled?: boolean): void
@@ -139,13 +141,18 @@ export type Editor = ComponentType<EditorProps>
 /** A suggestion as the editor draws it: offsets into `value`, never a CodeMirror type. */
 export interface InlineSuggestion {
   id: string
-  /** Shared by the members of a group, which are toggled together. */
+  /** Shared by the members of a group, which are answered together. */
   key: string
   from: number
   to: number
   /** What would stand where `from..to` is. */
   replacement: string
+  /** The author's edit box stands in its place. */
   after: boolean
+  /** Shown as it would read, with nothing of what leaves. */
+  clean?: boolean
+  /** Its words cannot be edited: it was filed without the passage it quotes. */
+  noEdit?: boolean
   current: boolean
   /** The person pressed on it: Enter accepts, Escape cancels, and the tag says so. */
   armed: boolean
@@ -163,8 +170,8 @@ export interface InlineSuggestion {
   /**
    * What is being reviewed:
    *  - `staged`: an agent's suggestion; the file does not hold it yet. The
-   *    marked passage is what the file holds, `replacement` what would stand there.
-   *  - `disk`: a change already in the file. The marked passage is what the file
+   *    passage is what the file holds, `replacement` what would stand there.
+   *  - `disk`: a change already in the file. The passage is what the file
    *    holds now; `replacement` is what the baseline had there.
    *  - `new`: a whole new file (nothing is marked; the tag stands at the top).
    */
@@ -182,12 +189,14 @@ export interface InlineSuggestion {
   check?: { state: string; says: string }
   /** Accept was pressed once on one the paper would not compile with: the next press accepts it anyway. */
   anyway?: boolean
+  /** Lines are broken elsewhere and that is not drawn: beside what is, or it is all there is. Worked out as it is drawn. */
+  wraps?: 'also' | 'only'
 }
 
 type Suggesting = {
   list: readonly InlineSuggestion[]
   drafts: Map<string, string>
-  toggle(key: string): void
+  close(id: string): void
   answer(key: string, decision: 'accept' | 'reject', confirm?: boolean, reason?: string, asFiled?: boolean): void
   /** Go to another place of the group, and: the edit box took the caret. */
   place?(id: string, by: 1 | -1): void
@@ -279,6 +288,8 @@ class ProposedWidget extends WidgetType {
   constructor(
     readonly one: InlineSuggestion,
     readonly on: Suggesting,
+    /** The author's edit box, or only the words. */
+    readonly box: boolean,
   ) {
     super()
   }
@@ -288,14 +299,15 @@ class ProposedWidget extends WidgetType {
       other.one.replacement === this.one.replacement &&
       other.one.editing === this.one.editing &&
       other.one.current === this.one.current &&
-      other.one.kind === this.one.kind
+      other.one.kind === this.one.kind &&
+      other.box === this.box
     )
   }
   /* Going into or out of editing is not another box: the one there keeps what is typed in it. */
   updateDOM(dom: HTMLElement): boolean {
     const had = boxes.get(dom)
     const { one } = this
-    if (!had || had.id !== one.id || had.key !== one.key || had.replacement !== one.replacement || had.current !== one.current || had.kind !== one.kind || had.held !== one.held) return false
+    if (!had || had.id !== one.id || had.key !== one.key || had.replacement !== one.replacement || had.current !== one.current || had.kind !== one.kind || had.held !== one.held || this.box !== dom.hasAttribute('data-sugg-box')) return false
     boxes.set(dom, one)
     if (one.editing && !had.editing) {
       queueMicrotask(() => {
@@ -309,7 +321,7 @@ class ProposedWidget extends WidgetType {
     const { one, on } = this
     const span = document.createElement('span')
     boxes.set(span, one)
-    span.className = `cm-sugg-after${one.current ? ' cm-sugg-current' : ''}${one.kind === 'disk' ? ' cm-sugg-old' : ''}`
+    span.className = `cm-sugg-after${one.current ? ' cm-sugg-current' : ''}`
     span.setAttribute('data-sugg', one.id)
     span.setAttribute('data-sugg-after', '')
     /* The editor ignores events from a widget (`ignoreEvent`), so its own
@@ -320,13 +332,13 @@ class ProposedWidget extends WidgetType {
       if (!inBox) event.preventDefault()
       on.pick(one.id, !inBox)
     })
-    /* What the baseline had (a change already in the file) is only shown. The
-       words an agent suggested are a live field: typing in it changes what
-       Accept will apply, and Header → Edit just puts the caret in it. */
-    if (one.kind !== 'staged' || one.held) {
+    /* Read clean, the words are only shown. The box is a live field: typing in
+       it changes what Accept will apply. */
+    if (!this.box) {
       span.textContent = one.replacement
       return span
     }
+    span.setAttribute('data-sugg-box', '')
     const area = document.createElement('textarea')
     area.className = 'cm-sugg-edit'
     area.setAttribute('aria-label', 'Proposed text, editable')
@@ -390,6 +402,54 @@ class ProposedWidget extends WidgetType {
   }
 }
 
+/** Words that are nothing but space, as something to see. */
+const unseen = (text: string): string => (text.trim() ? '' : text.replace(/\n[^\S\n]*\n\s*/g, '\u00b6').replace(/\n/g, '\u21b5').replace(/\s/g, '\u2423'))
+
+/**
+ * Words the document does not hold, where they were or would be: what a
+ * suggestion adds, and what is gone from a file. `del` and `ins`, so that it is
+ * not the colour alone that says which, to an eye or to a screen reader.
+ */
+class WordsWidget extends WidgetType {
+  constructor(
+    readonly one: InlineSuggestion,
+    readonly on: Suggesting,
+    readonly text: string,
+    readonly how: 'gone' | 'come',
+    /** What it is put beside, with nothing between them in the text: old and new are still two things to read. */
+    readonly beside = false,
+  ) {
+    super()
+  }
+  eq(other: WordsWidget): boolean {
+    return other.beside === this.beside && other.one.id === this.one.id && other.one.current === this.one.current && other.text === this.text && other.how === this.how
+  }
+  /* Drawn in a line, and as tall as the lines it has: what the editor guesses with until it has measured. */
+  get lineBreaks(): number {
+    return unseen(this.text) ? 0 : this.text.split('\n').length - 1
+  }
+  toDOM(): HTMLElement {
+    const { one, on, text, how } = this
+    const el = document.createElement(how === 'gone' ? 'del' : 'ins')
+    el.className = `${diffClass(how, one)}${this.beside ? ' cm-diff-beside' : ''}`
+    el.setAttribute('data-sugg', one.id)
+    el.setAttribute(`data-sugg-${how}`, one.id)
+    el.setAttribute('aria-roledescription', how === 'gone' ? 'removed' : 'added')
+    el.textContent = unseen(text) || text
+    /* As in `ProposedWidget`: a press here is a press on the passage. */
+    el.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      on.pick(one.id, true)
+    })
+    return el
+  }
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+const diffClass = (how: 'gone' | 'come', one: InlineSuggestion) => `cm-diff-${how}${one.current ? ' cm-sugg-current' : ''}`
+
 /** The tag whose Accept had the focus when it was about to be drawn anew. */
 let refocus: string | null = null
 
@@ -410,7 +470,8 @@ export class TagWidget extends WidgetType {
       a.check?.state === b.check?.state && a.check?.says === b.check?.says && a.anyway === b.anyway &&
       a.id === b.id && a.after === b.after && a.current === b.current && a.armed === b.armed && a.why === b.why &&
       a.revisions === b.revisions && a.count === b.count && a.editing === b.editing && a.held === b.held &&
-      a.adjusted === b.adjusted && a.kind === b.kind && a.found === b.found && a.versions === b.versions && a.version === b.version
+      a.adjusted === b.adjusted && a.kind === b.kind && a.found === b.found && a.versions === b.versions && a.version === b.version &&
+      a.noEdit === b.noEdit && a.wraps === b.wraps
     )
   }
   /* A tag whose reason changed is patched, not rebuilt: a field the person is
@@ -461,22 +522,21 @@ export class TagWidget extends WidgetType {
     tag.setAttribute('data-sugg-kind', one.kind)
     tag.setAttribute('data-sugg-state', this.state())
     tag.setAttribute('data-sugg-rest', this.rest())
-    /* The words on the toggle say what pressing it shows. For a suggestion
-       the new reading is the one in place; for a change already in the file
-       the new reading is what the file holds, and the old one is the baseline. */
-    const showingNew = one.kind === 'disk' ? !one.after : one.after
     const controls = document.createElement('span')
     controls.className = 'cm-sugg-controls'
-    if (one.kind !== 'new' && !one.held) {
-      const toggle = document.createElement('button')
-      toggle.type = 'button'
-      toggle.className = 'cm-sugg-toggle'
-      toggle.textContent = showingNew ? 'Show old' : 'Show new'
-      toggle.title = showingNew ? 'Show the text as it was' : 'Show the new text in place'
-      toggle.setAttribute('aria-pressed', String(one.after))
-      toggle.addEventListener('mousedown', (event) => event.preventDefault())
-      toggle.addEventListener('click', () => on.toggle(one.key))
-      controls.append(toggle)
+    /* The author's own words for it, in a box in its place. A change already in the file is edited where it stands. */
+    if (one.kind === 'staged' && !one.held && !one.noEdit) {
+      const edit = document.createElement('button')
+      edit.type = 'button'
+      edit.className = 'cm-sugg-toggle'
+      edit.setAttribute('data-sugg-open', one.id)
+      edit.textContent = one.after ? 'Close' : 'Edit'
+      edit.title = one.after ? 'Close the box: what was typed is kept' : 'Edit the new text before you accept it'
+      edit.setAttribute('aria-label', `${one.after ? 'Close the box' : 'Edit'}: ${(one.why.trim().split(/\s+/).slice(0, 6).join(' ') || 'change').slice(0, 60)}`)
+      edit.setAttribute('aria-pressed', String(one.after))
+      edit.addEventListener('mousedown', (event) => event.preventDefault())
+      edit.addEventListener('click', () => (one.after ? on.close(one.id) : on.edit?.(one.id)))
+      controls.append(edit)
     }
     if ((one.versions ?? 0) > 1) {
       const other = document.createElement('button')
@@ -696,6 +756,7 @@ export class TagWidget extends WidgetType {
       const time = Number.isNaN(when.getTime()) ? '' : ` \u00b7 ${when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
       note('cm-sugg-disk', `changed on disk${time}`)
     } else if (one.kind === 'new') note('cm-sugg-disk', 'new file')
+    if (one.wraps) note('cm-sugg-wraps', one.wraps === 'only' ? 'only where the lines are broken changes' : 'its lines are broken elsewhere too')
     if (one.held) {
       note('cm-sugg-held', one.held === 'ambiguous' ? 'the text now appears more than once' : 'the text changed since this was suggested')
     }
@@ -785,47 +846,85 @@ export class TagWidget extends WidgetType {
   }
 }
 
-/** A passage this long (characters, or lines) may run past what is in sight: its buttons stand at both ends. */
+/** A passage this long (characters, or lines, with what is put in) may run past what is in sight: its buttons stand at both ends. */
 const LONG_CHARS = 600
 const LONG_LINES = 10
 
-function buildSuggestions(doc: { length: number; lineAt(pos: number): { number: number } }, on: Suggesting): DecorationSet {
-  const ranges = []
+function buildSuggestions(doc: Text, on: Suggesting): DecorationSet {
+  const ranges: Range<Decoration>[] = []
+  let whereIs: ReturnType<typeof surroundings> | null = null
   let taken = 0
   /* What is replaced by another reading: a tag standing inside one is not drawn at all, so it stands after it. */
   const replaced: { from: number; to: number }[] = []
-  const tags: { one: InlineSuggestion; from: number; to: number }[] = []
+  const tags: { one: InlineSuggestion; from: number; to: number; chars: number; lines: number }[] = []
   if (on.list.some((one) => one.id === entered && !one.editing)) entered = null
   const sorted = [...on.list].sort((a, b) => a.from - b.from || a.to - b.to)
   for (const one of sorted) {
     const from = Math.max(0, Math.min(one.from, doc.length))
     const to = Math.max(from, Math.min(one.to, doc.length))
     /* A reading in place replaces its words, and replacements cannot overlap:
-       one that would is left on its current reading (still marked and tagged).
-       A passage with no width (a pure insertion, or a deletion already in the
-       file) shows the other reading as text put in at that point. */
-    const replaces = one.after && !one.held && from >= taken && to > from
+       one that would is drawn as what differs (still tagged).
+       A passage with no width (a pure insertion) shows it as text put in there. */
+    const instead = one.kind === 'staged' && !one.held && (one.after || one.clean === true)
+    const replaces = instead && from >= taken && to > from
+    let drawn = one
+    let extra = 0
+    let breaks = 0
     if (replaces) {
-      ranges.push(Decoration.replace({ widget: new ProposedWidget(one, on) }).range(from, to))
+      ranges.push(Decoration.replace({ widget: new ProposedWidget(one, on, one.after) }).range(from, to))
       taken = to
       replaced.push({ from, to })
-    } else if (one.after && !one.held && to === from && one.replacement) {
-      ranges.push(Decoration.widget({ widget: new ProposedWidget(one, on), side: 1 }).range(from))
-    } else if (to > from) {
-      ranges.push(
-        Decoration.mark({ class: `cm-sugg${one.kind === 'disk' ? ' cm-sugg-new' : ''}${one.current ? ' cm-sugg-current' : ''}${one.held ? ' cm-sugg-stale' : ''}`, attributes: { 'data-sugg': one.id } }).range(from, to),
-      )
+    } else if (instead && to === from && one.replacement) {
+      ranges.push(Decoration.widget({ widget: new ProposedWidget(one, on, one.after), side: 1 }).range(from))
+    } else {
+      const plain = one.held !== undefined || one.kind === 'new' || (one.clean === true && one.kind === 'disk')
+      if (!plain) {
+        whereIs ??= surroundings(doc.toString())
+        const here = doc.sliceString(from, to)
+        const staged = one.kind === 'staged'
+        const segments = staged ? changesBetween(here, one.replacement, whereIs(from)) : changesBetween(one.replacement, here, whereIs(from))
+        const wraps = rewrapped(segments)
+        if (wraps) drawn = { ...one, wraps }
+        let at = from
+        for (const part of segments) {
+          /* What the document holds of it is marked; what it does not is put in, the old before the new. */
+          const held = staged ? part.old : part.new
+          const other = staged ? part.new : part.old
+          const end = at + held.length
+          if (!part.same) {
+            const [is, isNot] = staged ? (['gone', 'come'] as const) : (['come', 'gone'] as const)
+            if (held) {
+              ranges.push(
+                Decoration.mark({ tagName: is === 'gone' ? 'del' : 'ins', class: diffClass(is, one), attributes: { 'data-sugg': one.id, [`data-sugg-${is}`]: one.id, 'aria-roledescription': is === 'gone' ? 'removed' : 'added' } }).range(at, end),
+              )
+              /* A line break has no width of its own to be marked. */
+              if (held.includes('\n') && unseen(held)) ranges.push(Decoration.widget({ widget: new WordsWidget(one, on, held, is), side: -1 }).range(at))
+            }
+            if (other) {
+              ranges.push(Decoration.widget({ widget: new WordsWidget(one, on, other, isNot, held !== ''), side: staged ? 1 : -1 }).range(staged ? end : at))
+              extra += other.length
+              breaks += other.split('\n').length - 1
+            }
+          }
+          at = end
+        }
+      }
+      if (to > from) {
+        const cls = one.held ? ' cm-sugg-stale' : plain ? ' cm-sugg-new' : drawn.wraps === 'only' ? ' cm-sugg-wrap' : ''
+        ranges.push(Decoration.mark({ class: `cm-sugg${cls}${one.current ? ' cm-sugg-current' : ''}`, attributes: { 'data-sugg': one.id } }).range(from, to))
+      }
     }
-    if (one.tag) tags.push({ one, from, to })
+    if (one.tag) tags.push({ one: drawn, from, to, chars: to - from + extra, lines: doc.lineAt(to).number - doc.lineAt(from).number + breaks })
   }
   const clear = (at: number, own: number, edge: 'from' | 'to') => {
     const under = replaced.find((r) => r.from < at && at < r.to)
     return under && under[edge] !== own ? under[edge] : at
   }
-  for (const { one, from, to } of tags) {
-    ranges.push(Decoration.widget({ widget: new TagWidget(one, on), side: 1 }).range(clear(to, to, 'to')))
-    const long = !replaced.some((r) => r.from === from && r.to === to) && (to - from > LONG_CHARS || doc.lineAt(to).number - doc.lineAt(from).number >= LONG_LINES)
-    if (long) ranges.push(Decoration.widget({ widget: new TagWidget(one, on, true), side: -1 }).range(clear(from, from, 'from')))
+  /* Outside the words put in at the same place: the buttons come after what they are about. */
+  for (const { one, from, to, chars, lines } of tags) {
+    ranges.push(Decoration.widget({ widget: new TagWidget(one, on), side: 2 }).range(clear(to, to, 'to')))
+    const long = !replaced.some((r) => r.from === from && r.to === to) && (chars > LONG_CHARS || lines >= LONG_LINES)
+    if (long) ranges.push(Decoration.widget({ widget: new TagWidget(one, on, true), side: -2 }).range(clear(from, from, 'from')))
   }
   return Decoration.set(ranges, true)
 }
@@ -934,7 +1033,7 @@ function holdPlace(view: EditorView, offset: number, margin: number | 'center', 
   requestAnimationFrame(step)
 }
 
-export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScrolled, mark, problems, theme, suggestions, drafts, onToggleSuggestion, onAnswerSuggestion, onWhy, onVersion, onPickSuggestion, onPlace, onEditSuggestion, onArmedKey, onDisarm, onStopEditing, embedded, landed, memory }: EditorProps) {
+export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScrolled, mark, problems, theme, suggestions, drafts, onCloseBox, onAnswerSuggestion, onWhy, onVersion, onPickSuggestion, onPlace, onEditSuggestion, onArmedKey, onDisarm, onStopEditing, embedded, landed, memory }: EditorProps) {
   const ref = useRef<ReactCodeMirrorRef>(null)
   const scrolled = useRef(onScrolled)
   scrolled.current = onScrolled
@@ -948,8 +1047,8 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
   placing.current = onPlace
   const edited = useRef(onEditSuggestion)
   edited.current = onEditSuggestion
-  const toggled = useRef(onToggleSuggestion)
-  toggled.current = onToggleSuggestion
+  const closed = useRef(onCloseBox)
+  closed.current = onCloseBox
   const answered = useRef(onAnswerSuggestion)
   answered.current = onAnswerSuggestion
   const whyNow = useRef(onWhy)
@@ -1132,7 +1231,7 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
   const suggesting = (view: EditorView, list: readonly InlineSuggestion[], draftsNow: Map<string, string>): Suggesting => ({
     list,
     drafts: draftsNow,
-    toggle: (key) => toggled.current?.(key),
+    close: (id) => closed.current?.(id),
     answer: (key, decision, confirm, reason, asFiled) => answered.current?.(key, decision, confirm, reason, asFiled),
     place: (id, by) => placing.current?.(id, by),
     edit: (id) => edited.current?.(id),

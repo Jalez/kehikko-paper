@@ -1604,7 +1604,10 @@ export function Workspace({
   }, [])
   /* The place last walked to or pressed on: which stop, and which member of it. */
   const [navigated, setNavigated] = useState<{ key: string; id: string } | null>(null)
-  const [proposedKeys, setProposedKeys] = useState<ReadonlySet<string>>(() => new Set())
+  /* The edit boxes that stand open although nobody is in them: what was typed there differs from what was suggested. */
+  const [openBoxes, setOpenBoxes] = useState<ReadonlySet<string>>(() => new Set())
+  /* Every change as it would read, with nothing of what leaves: for reading, from the View menu. Old and new together is how a change is judged, so this is never kept. */
+  const [clean, setClean] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   /* Armed: the stop key of the suggestion the person PRESSED on (the marked
      passage, or the proposed text shown in place). Only a pointer press arms;
@@ -1687,7 +1690,9 @@ export function Workspace({
         from: at.from,
         to: at.to,
         replacement: at.replacement,
-        after: proposedKeys.has(key) || editing === p.id,
+        after: (p.kind ?? 'staged') === 'staged' && !p.held && (openBoxes.has(p.id) || editing === p.id),
+        ...(clean ? { clean: true } : {}),
+        ...((p.kind ?? 'staged') === 'staged' && !p.asked ? { noEdit: true } : {}),
         current: key === currentKey,
         armed: key === armedKey,
         why: p.why,
@@ -1709,7 +1714,7 @@ export function Workspace({
       }
       return out
     }
-  }, [placedBy, stops, proposedKeys, editing, currentKey, armedKey, anyway?.key])
+  }, [placedBy, stops, openBoxes, clean, editing, currentKey, armedKey, anyway?.key])
 
   const stopsNow = useRef(stops)
   stopsNow.current = stops
@@ -1724,7 +1729,7 @@ export function Workspace({
     if (id === null) return
     const one = proposalsNow.current.find((p) => p.id === id)
     const typed = drafts.current.get(id)
-    if (one && typed !== undefined && typed !== (one.asked?.replace ?? one.text)) setProposedKeys((now) => new Set(now).add(stopKeyOf(one)))
+    if (one && typed !== undefined && typed !== (one.asked?.replace ?? one.text)) setOpenBoxes((now) => new Set(now).add(id))
     setEditing(null)
   }, [])
 
@@ -1777,13 +1782,9 @@ export function Workspace({
   const jumpOn = wire.facts.jump && !auto
   const jumpNow = useRef(jumpOn)
   jumpNow.current = jumpOn
-  const toggleProposed = useCallback((key: string) => {
-    setProposedKeys((now) => {
-      const next = new Set(now)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
+  const closeBox = useCallback((id: string) => {
+    setOpenBoxes((now) => new Set([...now].filter((one) => one !== id)))
+    setEditing((now) => (now === id ? null : now))
   }, [])
   /* When each change's words last became others than they were drawn with, other than by typing here.
      A press that follows at once was aimed at the words before: nobody reads and decides that fast. */
@@ -1799,11 +1800,12 @@ export function Workspace({
     drawnWords.current = next
   }, [proposals])
   const justChanged = (id: string) => Date.now() - (drawnWords.current.get(id)?.changed ?? 0) < JUST_CHANGED_MS
-  /* Show a change's new reading where it stands, disarmed, for the person to look at. */
+  /* Show a change where it stands, disarmed, for the person to look at: what differs is drawn, and their own words for it beside the new ones. */
   const lookAt = (stop: { key: string; members: readonly Proposal[] }) => {
     setArmed(null)
     setNavigated((was) => (was?.key === stop.key ? was : { key: stop.key, id: stop.members[0]!.id }))
-    if (stop.members.some((m) => (m.kind ?? 'staged') === 'staged')) setProposedKeys((now) => new Set(now).add(stop.key))
+    const typed = stop.members.filter((m) => drafts.current.has(m.id) && drafts.current.get(m.id) !== (m.asked?.replace ?? m.text))
+    if (typed.length) setOpenBoxes((now) => new Set([...now, ...typed.map((m) => m.id)]))
   }
   /* Answer a stop: the current one (header, keys) or the one whose tag was
      pressed. One path; `onKey` only says which stop it is. */
@@ -2035,7 +2037,7 @@ export function Workspace({
     setNavigated(null)
     setEditing(null)
     setAnyway(null)
-    setProposedKeys(new Set())
+    setOpenBoxes(new Set())
     drafts.current.clear()
   }, [paper.epic])
   /* Keys, with the editor focused or not: Alt-] and Alt-[ walk, Alt-Enter
@@ -2135,6 +2137,7 @@ export function Workspace({
       allBreaks,
     },
     jump: wire.facts.jump,
+    clean,
     baseline: wire.facts.unread ?? wire.facts.readOnly ?? wire.facts.baseline?.says ?? null,
     stale: outOfDate.length,
     deleted: deletedFiles.length,
@@ -2326,6 +2329,8 @@ export function Workspace({
       const part = value === 'none' ? null : parts[nth('p')]
       if (part === undefined) return 'That part is no longer one of this epic’s.'
       void chapters.set(part === null ? null : part.id, file)
+    } else if (item === 'clean') {
+      setClean(value === true)
     } else if (item === 'auto') {
       changeAuto(value === true)
     } else if (item === 'jump') {
@@ -2447,7 +2452,7 @@ export function Workspace({
         theme={theme}
         suggestions={inlineBy.get(name) ?? NO_SUGGESTIONS}
         drafts={drafts.current}
-        onToggleSuggestion={toggleProposed}
+        onCloseBox={closeBox}
         onAnswerSuggestion={(key, decision, confirm, reason, asFiled) => void answerCurrent(decision, key, confirm, reason, asFiled)}
         onPlace={toPlace}
         onEditSuggestion={editBox}

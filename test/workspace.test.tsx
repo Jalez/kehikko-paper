@@ -732,13 +732,26 @@ describe('a suggested change', () => {
     expect(row('sg-next')!.disabled).toBe(true)
   })
 
-  test('the toggle switches a passage between the current and the proposed reading, in place', async () => {
+  test('reading clean is asked for in the View menu, and changes nothing but what is drawn', async () => {
     proposals = [suggestion()]
     await open()
     await waiting()
-    act(() => lastEditor!.onToggleSuggestion!(lastEditor!.suggestions![0]!.key))
-    await waitFor(() => expect(lastEditor!.suggestions![0]!.after).toBe(true))
+    expect(lastEditor!.suggestions![0]!.clean).toBeUndefined()
+    press('clean', true)
+    await waitFor(() => expect(lastEditor!.suggestions![0]!.clean).toBe(true))
+    expect(lastEditor!.suggestions![0]!.after).toBe(false)
     expect(lastEditor!.value).toBe(MAIN)
+    press('clean', false)
+    await waitFor(() => expect(lastEditor!.suggestions![0]!.clean).toBeUndefined())
+    expect(posted('/api/proposal')).toHaveLength(0)
+  })
+
+  test('one filed without the passage it quotes has no words to edit', async () => {
+    const { asked: _none, ...old } = suggestion()
+    proposals = [old]
+    await open()
+    await waiting()
+    expect(lastEditor!.suggestions![0]!.noEdit).toBe(true)
   })
 
   test('what was typed is saved BEFORE a suggestion is accepted, so the accept lands on the text on screen', async () => {

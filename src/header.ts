@@ -40,6 +40,8 @@ export interface HeaderState {
   auto: boolean
   /** Go to the next change after answering one. */
   jump?: boolean
+  /** Every change read as it would be, with nothing of what leaves. */
+  clean?: boolean
   /** What the changes are compared with, in words: shown as a status line in the Suggestions group. */
   baseline?: string | null
   /** Changes found in the files or suggested that are held back as out of date (cancel only). */
@@ -226,6 +228,8 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
     label: state.auto ? 'Jump to next change · idle, Auto accept is on' : 'Jump to next change',
     checked: state.jump !== false,
   })
+  /* For reading only: what a change removes is not shown while it is on. */
+  if (state.clean !== undefined) items.push({ kind: 'toggle', id: 'clean', label: 'Show changes as suggested', checked: state.clean })
   if (state.log) {
     const n = state.log.warnings
     items.push({ kind: 'toggle', id: 'log', label: n && !footed ? `Compile log · ${n} warning${n === 1 ? '' : 's'}` : 'Compile log', checked: state.log.open })

@@ -50,6 +50,12 @@
       },
       {
         "kind": "toggle",
+        "id": "clean",
+        "label": "Show changes as suggested",
+        "checked": false
+      },
+      {
+        "kind": "toggle",
         "id": "log",
         "label": "Compile log",
         "checked": false
@@ -186,6 +192,12 @@
         "id": "jump",
         "label": "Jump to next change",
         "checked": true
+      },
+      {
+        "kind": "toggle",
+        "id": "clean",
+        "label": "Show changes as suggested",
+        "checked": false
       },
       {
         "kind": "toggle",
@@ -438,6 +450,12 @@
       },
       {
         "kind": "toggle",
+        "id": "clean",
+        "label": "Show changes as suggested",
+        "checked": false
+      },
+      {
+        "kind": "toggle",
         "id": "log",
         "label": "Compile log",
         "checked": true
@@ -580,6 +598,12 @@
         "id": "jump",
         "label": "Jump to next change",
         "checked": true
+      },
+      {
+        "kind": "toggle",
+        "id": "clean",
+        "label": "Show changes as suggested",
+        "checked": false
       },
       {
         "kind": "toggle",

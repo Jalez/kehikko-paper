@@ -22,6 +22,7 @@ const header: HeaderState = {
   jumps: [{ file: 'main.tex', sections: [{ index: 0, section: section('main.tex', 'Introduction') }, { index: 1, section: section('main.tex', 'Method') }] }],
   auto: false,
   jump: true,
+  clean: false,
   log: { open: false, warnings: 0 },
   chapter: null,
   eachOffered: false,

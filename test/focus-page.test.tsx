@@ -815,6 +815,7 @@ describe('the header the host draws', () => {
       'switch pane',
       'toggle auto',
       'toggle jump',
+      'toggle clean',
       'toggle log',
       'go section',
       'run compile',

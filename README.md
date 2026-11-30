@@ -715,9 +715,43 @@ One computation (`review.ts`) from three inputs, for every file Paper shows:
 
 A hunk where the disk differs from the baseline is a change, labelled
 *changed on disk* and the time. A staged suggestion is one too (its text is not
-in the file yet). Both render with the one tag: the marked passage, *Show new* /
-*Show old*, *Accept change* / *Cancel change*, armed Enter / Esc, Next / Previous
+in the file yet). Both are drawn the same way, as what differs, and have the one
+tag: *Accept change* / *Cancel change*, armed Enter / Esc, Next / Previous
 across files, and the count.
+
+### What differs, old and new together
+
+(2.25.0, #90.) The words that leave are struck through, red, where they stand;
+the words that come are underlined, green, after them; the rest of the passage
+is plain text. For a suggestion the file holds the old words and the new ones are
+put in beside them; for a change in the files it is the other way round, and
+words somebody deleted from a file are there to read, struck through, where they
+stood. What only adds paints nothing as removed. `del` and `ins`, so never the
+colour alone, and said as *removed* / *added* to a screen reader. Nothing is
+clipped, and nothing of it is in the document: the text, its undo and the caret
+are the person's.
+
+`latex/changes.ts` works it out, on the page, from the passage as it is and as it
+would read (`asked.find` / `asked.replace`; the baseline's words for a change in
+the files) and from what the passage begins in. Nothing of it is stored or sent,
+and `suggestions.json` is as it was. The answer is always the whole of both texts,
+cut into what is the same and what is not:
+
+- **Units**: words in any alphabet, numbers, control sequences; a citation or a
+  reference with its keys, a formula, `\verb`: whole, old and new.
+- **Two changes are read as one** where words replace words on both sides and at
+  most three words, and no more than were changed, stand between them.
+- **Line breaks**: a break and a space are the same, except a blank line, the end
+  of a comment, and anywhere in `verbatim` and its kind. A change that only breaks
+  lines elsewhere says so on its tag, and so does one that also does.
+- **Tables**: cell for cell while rows and cells agree, whole rows where they do
+  not.
+- **Long passages**: lines and sentences first, words inside them; past a limit all
+  of it old and all of it new. Coarser, never wrong.
+
+*Show changes as suggested* (View) reads everything clean, as it would be, with
+nothing of what leaves; it is off every time Paper opens. A suggestion that is out
+of date is marked where it was, as before, and no diff of it is guessed.
 
 ### What the baseline is
 
@@ -772,14 +806,15 @@ huge rewrite degrades to one whole block that still has Accept and Cancel.
 ### Reasons, and editing in place
 
 Every change has a *why*: the agent's for a suggestion, empty for a change in
-the file. On the tag the author is on (current, armed, or showing the other
-reading) it is a growing single-line field, placeholder **Why?**, saved with the
+the file. On the tag the author is on (current, armed, or with its edit box
+open) it is a growing single-line field, placeholder **Why?**, saved with the
 change in the machine store (keyed by the hunk's stable id; it survives reload
-and re-diff). A suggestion's proposed text is a live field in place once shown
-(*Show new*): typing changes what Accept applies (the tag says *adjusted*). The
+and re-diff). *Edit* on a suggestion's tag (or in the header) opens its whole new
+text as a live field in the place of the passage, with the caret in it: typing
+changes what Accept applies (the tag says *adjusted*). *Close* puts the box away
+and keeps what was typed. The
 new text of a change in the file is simply the file's text: edit it where it
-stands; the baseline stays, so it remains a change until accepted. The header's
-*Edit* only puts the caret in the field. `explain_change` lets the agent that
+stands; the baseline stays, so it remains a change until accepted. `explain_change` lets the agent that
 edited directly explain it afterwards.
 
 ### Auto accept changes, and Jump to next change
@@ -947,10 +982,9 @@ the files.
 
 `propose_edit { project, epic, file?, find, replace, why, group?, agent? }` names
 the text to replace and what replaces it. The suggestion is kept on this
-machine (it survives a restart) and drawn **in the source, where it sits**: the
-quoted passage is marked, and a button on it switches that passage between the
-current text and the proposed text, shown in place (the document itself is not
-changed). The agent's reason is beside it. The result is text: `Filed as <id>.`
+machine (it survives a restart) and drawn **in the source, where it sits**, as
+what differs: the words that leave and the words that come, together (the
+document itself is not changed). The agent's reason is beside it. The result is text: `Filed as <id>.`
 (or `Revised <id> (was pending)`), then the resulting change — the lines that go
 (`-`) and come (`+`), and *Removed:* with every stretch that leaves the paper —
 then `Revision token: <token>`, then one line per overlapping suggestion, and a
@@ -994,14 +1028,14 @@ directly, which Paper then shows for review.
 
 How a person reaches each action:
 
-- **On the suggestion's tag**, next to the toggle: *Show new* / *Show old*
-  (the label says what pressing it shows), then *Accept change* (green,
+- **On the suggestion's tag**: *Edit* on an agent's suggestion, then *Accept change* (green,
   `--arrived`, check) and *Cancel change* (red, `--gone`, x). They act on THAT
   suggestion, not on the current one. In a group EVERY place has its tag (2.23.0,
   #90): *N changes · place 2 of 6*, with `‹` and `›` to the other places and that
   place's own reason; the buttons at any of them act on the whole group. A tag
-  that would stand inside another suggestion's new reading stands after it, and
-  a passage longer than about a screenful (600 characters or 10 lines) has the
+  that would stand inside another suggestion's edit box stands after it, and
+  a passage longer than about a screenful (600 characters or 10 lines, with the
+  words put in) has the
   buttons at its start too. One press.
 - **While editing** (2.23.0, #90), Accept and Decline stay: *Accept as suggested*
   takes the agent's words, *Accept my version* (beside it, with `⌘↵`) the typed
@@ -1067,8 +1101,8 @@ How a person reaches each action:
 | `sg-all` | accept all, when more than one | |
 
 **Enter and Escape, only when the person pressed on it.** A suggestion is
-*armed* by one thing: a pointer press (click or tap) inside its marked passage,
-or inside the proposed text shown by *Show new*. Nothing else arms it: not
+*armed* by one thing: a pointer press (click or tap) inside its passage, on the
+words that leave or come, or in its edit box. Nothing else arms it: not
 loading or reloading, not the caret happening to sit in it, not a file switch,
 not typing, not *Previous* / *Next* (`⌥[`, `⌥]`, the header buttons), and not the
 move to the next suggestion after an answer (the view goes there as before; it
@@ -1116,6 +1150,7 @@ over the editor names the file, whether it is saved, and the section and page.
 | `file` | switch | View | the picked parts' chapters, when more than one is picked |
 | `chapter` | switch | View | which part the open file is the chapter of |
 | `auto` | toggle | View | accept suggestions as they arrive. Person-only |
+| `clean` | toggle | View | show changes as suggested: read without what leaves. Off whenever Paper opens |
 | `log` | toggle | View | the last compile's warnings and log |
 | `section` | go | Go | every file offered and its sections |
 | `compile` | run | Run | `agents: true`; busy and failed show on the trigger; its `result` is the seconds and pages, or the first error |

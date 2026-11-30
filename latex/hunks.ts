@@ -1,5 +1,3 @@
-import { tokenize } from './diff.ts'
-
 /**
  * Where two versions of a file differ, as the places a person reviews.
  *
@@ -106,6 +104,41 @@ export function diffBlocks(oldText: string, newText: string): Block[] {
 export interface Hunk extends Block {
   oldText: string
   newText: string
+}
+
+/**
+ * The units a block is tightened by: words, runs of white space, and single
+ * characters for everything else.
+ *
+ * Kept exactly as it is. A hunk's id is made from the words it ends up with
+ * (`hunkIds`), and the reason beside a change and when it was first seen are kept
+ * under that id: finer words here, or ones in more alphabets, would be other ids
+ * for changes that are already waiting. What a person is SHOWN of a change is
+ * worked out again, with better units, in `changes.ts`.
+ */
+function tokenize(text: string): string[] {
+  const out: string[] = []
+  let i = 0
+  while (i < text.length) {
+    const c = text[i]!
+    if (/\s/.test(c)) {
+      let j = i
+      while (j < text.length && /\s/.test(text[j]!)) j++
+      out.push(text.slice(i, j))
+      i = j
+      continue
+    }
+    if (/\w/.test(c)) {
+      let j = i
+      while (j < text.length && /\w/.test(text[j]!)) j++
+      out.push(text.slice(i, j))
+      i = j
+      continue
+    }
+    out.push(c)
+    i++
+  }
+  return out
 }
 
 /** A block with the words both sides share at its front and back set aside. */

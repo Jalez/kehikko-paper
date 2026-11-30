@@ -41,7 +41,7 @@
     },
     {
       "title": "Accept or cancel what changed",
-      "body": "A change an agent suggests, or one made in the files, is marked where it sits with its reason. Show new or old, then Accept change or Cancel change.",
+      "body": "A change an agent suggests, or one made in the files, is shown where it sits: what leaves struck through, what comes after it, and the reason. Then Accept change or Cancel change.",
       "art": {
         "label": "a marked passage in the source with its reason, and Accept and Cancel beside it",
         "shapes": [

@@ -355,8 +355,9 @@ export function usePaper(framed: boolean) {
       /* The kept view (protocol 2.70.0) keeps what this page does not keep itself: the compile log's
          toggle. The scroll of the source and of the PDF, the pane and the file are kept per paper in
          `remembered.ts`; the chapter switch moves a file to a part, Jump follows the paper's own
-         setting and Auto accept is kept per project — none of those is pressed back. */
-      keepView: { scroll: false, except: ['pane', 'file', 'chapter', 'auto', 'jump'] },
+         setting and Auto accept is kept per project — none of those is pressed back. Nor is reading clean:
+         it hides what a change removes, so it is on only while somebody has just asked for it. */
+      keepView: { scroll: false, except: ['pane', 'file', 'chapter', 'auto', 'jump', 'clean'] },
     },
   )
   /* The host's cover stays up until what this page shows is drawn (protocol 2.70.0): the paper, or the

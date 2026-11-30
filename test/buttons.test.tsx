@@ -205,17 +205,19 @@ describe('a group', () => {
     expect(note('p4')).not.toContain('place')
   })
 
-  test('quotes that overlap: the buttons of the one under the other’s new reading are still drawn', async () => {
+  test('quotes that overlap: the buttons of the one under the other’s box are still drawn', async () => {
     proposals = [
       suggest('p1', 'A claim with a tpyo in it.', 'A point with a tpyo in it.', { group: 'g' }),
       suggest('p2', 'with a tpyo', 'with a typo', { group: 'g' }),
     ].map((p) => (p.id === 'p1' ? { ...p, from: MAIN.indexOf('claim'), to: MAIN.indexOf('claim') + 5, was_text: 'claim', text: 'point' } : { ...p, from: MAIN.indexOf('tpyo') + 1, to: MAIN.indexOf('tpyo') + 3, was_text: 'py', text: 'yp' }))
     await open(2)
-    act(() => tag('p1')!.querySelector<HTMLElement>('[aria-pressed]')!.click())
+    act(() => tag('p1')!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
     await waitFor(() => expect(box('p1')).not.toBeNull())
     expect(shown(accept('p1'))).toBe(true)
     expect(shown(accept('p2'))).toBe(true)
-    /* And the walk is not caught on the words both quote. */
+    /* And the walk is not caught on the words both quote: the box of the first is what is open. */
+    press('sg-prev')
+    await settle()
     press('sg-next')
     await waitFor(() => expect(row('sg-next')!.textContent).toContain('1 of 2 places'))
     await settle()
@@ -320,12 +322,15 @@ describe('editing a suggestion', () => {
     expect(posted).toHaveLength(0)
   })
 
-  test('a box left by a press that took no focus still says whose words are whose as it is typed in', async () => {
+  test('a box left with words in it still says whose words are whose as it is typed in', async () => {
     proposals = [...group(), lone()]
     await open(4)
-    act(() => tag('p4')!.querySelector<HTMLElement>('[aria-pressed]')!.click())
+    act(() => tag('p4')!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
     await waitFor(() => expect(box('p4')).not.toBeNull())
-    expect(shown(mine('p4'))).toBe(false)
+    type('p4', 'more')
+    act(() => { fireEvent.keyDown(box('p4')!, { key: 'Escape' }) })
+    await waitFor(() => expect(row('sg-edit')!.textContent).toContain('Edit suggestion'))
+    expect(box('p4')!.value).toBe('more')
     type('p4', 'more letters on')
     expect(shown(mine('p4'))).toBe(true)
     expect(accept('p4')!.textContent).toContain('Accept as suggested')
@@ -363,10 +368,35 @@ describe('editing a suggestion', () => {
     expect(box('p1')).toBeNull()
   })
 
-  test('typing in a box shown by Show new is editing: the header says whose words Accept takes', async () => {
+  test('the tag’s Edit opens the box with the caret in it, and Close puts it away with what was typed kept', async () => {
     proposals = [...group(), lone()]
     await open(4)
-    act(() => tag('p4')!.querySelector<HTMLElement>('[aria-pressed]')!.click())
+    const edit4 = () => tag('p4')!.querySelector<HTMLElement>('[data-sugg-open]')!
+    expect(edit4().textContent).toBe('Edit')
+    act(() => edit4().click())
+    await waitFor(() => expect(document.activeElement).toBe(box('p4')))
+    expect(box('p4')!.value).toBe('more word on')
+    expect(edit4().textContent).toBe('Close')
+    expect(row('sg-edit')!.textContent).toContain('Stop editing')
+    type('p4', 'more letters on')
+    act(() => edit4().click())
+    await waitFor(() => expect(box('p4')).toBeNull())
+    expect(row('sg-edit')!.textContent).toContain('Edit suggestion')
+    /* What differs is drawn again, as the agent has it; and the author's words are still to be had. */
+    expect(document.querySelector('del[data-sugg-gone="p4"]')!.textContent).toBe('wrod')
+    expect(document.querySelector('ins[data-sugg-come="p4"]')!.textContent).toBe('word')
+    expect(shown(mine('p4'))).toBe(true)
+    act(() => edit4().click())
+    await waitFor(() => expect(box('p4')!.value).toBe('more letters on'))
+    /* Only this one's box: the others are as they were. */
+    for (const id of ['p1', 'p2', 'p3']) expect(box(id)).toBeNull()
+    expect(posted).toHaveLength(0)
+  })
+
+  test('a box the caret goes into is being edited: the header says whose words Accept takes', async () => {
+    proposals = [...group(), lone()]
+    await open(4)
+    act(() => tag('p4')!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
     await waitFor(() => expect(box('p4')).not.toBeNull())
     act(() => { box('p4')!.focus() })
     await waitFor(() => expect(row('sg-accept')!.textContent).toContain('Accept my version'))

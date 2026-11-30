@@ -231,6 +231,20 @@ describe('the box', () => {
     expect(seen.changes).toEqual([])
   })
 
+  test('is the same box, with the caret and the words in it, as editing begins and ends', async () => {
+    const list = (extra: Partial<InlineSuggestion>) => ALL().map((one) => (one.id === 's1' ? { ...one, after: true, ...extra } : one))
+    const { rerender } = await open({ suggestions: list({}) })
+    const area = box('s1')!
+    act(() => { area.focus(); area.value = 'typed'; area.setSelectionRange(2, 4) })
+    for (const editing of [true, false, true]) {
+      rerender(<SourceEditor {...props({ suggestions: list({ editing, mine: editing }) })} />)
+      await settle()
+      expect(box('s1')).toBe(area)
+      expect(document.activeElement).toBe(area)
+      expect([area.value, area.selectionStart, area.selectionEnd]).toEqual(['typed', 2, 4])
+    }
+  })
+
   test('its keys: Escape leaves it and answers nothing, Cmd+Enter accepts, Enter is a newline', async () => {
     await open({ suggestions: editing() })
     await settle()
