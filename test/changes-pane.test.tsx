@@ -811,6 +811,8 @@ describe('while it is open', () => {
 
   test('a version of what is being edited arrives and ties it to another: the box, its words and its focus stay', async () => {
     const c = propose('claim is made', 'point is made', { agent: 'c' })
+    /* Versions are in the order they were filed. */
+    await wait(5)
     const b = propose('Another', 'One more', { agent: 'b' })
     await open(2)
     expect(all('[data-change-card]')).toHaveLength(2)
