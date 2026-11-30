@@ -88,7 +88,7 @@ const open = async (...ids: string[]) => {
 const shownAgain = async (id: string, words: string) => {
   await waitFor(() => expect(posted.at(-1)?.status).toBe(409))
   expect(disk()).toBe(SOURCE)
-  await waitFor(() => expect(box(id)?.value).toBe(words))
+  await waitFor(() => expect(document.querySelector(`[data-sugg-come="${id}"]`)?.textContent).toBe(words))
   expect(button(id, ACCEPT).closest('[hidden]')).toBeNull()
   expect(button(id, DECLINE).closest('[hidden]')).toBeNull()
   await waitFor(() => expect(document.body.textContent).toContain('look at it again'))
@@ -147,7 +147,7 @@ describe('every way of accepting takes only what is on the screen', () => {
   test('the author’s own words are kept when the suggestion changed under them, and the new suggestion is shown beside them', async () => {
     const one = propose('old', 'new')
     await open(one.id)
-    act(() => tag(one.id)!.querySelector<HTMLElement>('[aria-pressed]')!.click())
+    act(() => tag(one.id)!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
     await waitFor(() => expect(box(one.id)).not.toBeNull())
     act(() => { box(one.id)!.value = 'mine'; box(one.id)!.dispatchEvent(new Event('input', { bubbles: true })) })
     meanwhile['/api/proposal'] = () => { delete meanwhile['/api/proposal']; revise(one, 'UNSEEN') }
@@ -160,7 +160,7 @@ describe('every way of accepting takes only what is on the screen', () => {
     /* Typed on, and drawn again: still said. */
     act(() => { box(one.id)!.value = 'mine'; box(one.id)!.dispatchEvent(new Event('input', { bubbles: true })) })
     for (const shown of [false, true]) {
-      act(() => tag(one.id)!.querySelector<HTMLElement>('[aria-pressed]')!.click())
+      act(() => tag(one.id)!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
       await waitFor(() => expect(box(one.id) !== null).toBe(shown))
     }
     expect(document.querySelector('[data-sugg-newer]')?.textContent).toContain('UNSEEN')
@@ -169,10 +169,27 @@ describe('every way of accepting takes only what is on the screen', () => {
     await waitFor(() => expect(disk()).toContain('One mine thing'))
   })
 
+  test('words typed in a box that was closed are there to see again when the suggestion turns out to be another', async () => {
+    const one = propose('old', 'new')
+    await open(one.id)
+    const toggle = () => act(() => tag(one.id)!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
+    toggle()
+    await waitFor(() => expect(box(one.id)).not.toBeNull())
+    act(() => { box(one.id)!.value = 'mine'; box(one.id)!.dispatchEvent(new Event('input', { bubbles: true })) })
+    toggle()
+    await waitFor(() => expect(box(one.id)).toBeNull())
+    meanwhile['/api/proposal'] = () => { delete meanwhile['/api/proposal']; revise(one, 'UNSEEN') }
+    act(() => button(one.id, ACCEPT).click())
+    await waitFor(() => expect(posted.at(-1)?.status).toBe(409))
+    await waitFor(() => expect(box(one.id)?.value).toBe('mine'))
+    expect(document.querySelector('[data-sugg-newer]')?.textContent).toContain('UNSEEN')
+    expect(disk()).toBe(SOURCE)
+  })
+
   test('an answer refused for another reason keeps what the author typed', async () => {
     const one = propose('old thing', 'new thing')
     await open(one.id)
-    act(() => tag(one.id)!.querySelector<HTMLElement>('[aria-pressed]')!.click())
+    act(() => tag(one.id)!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
     await waitFor(() => expect(box(one.id)).not.toBeNull())
     act(() => { box(one.id)!.value = 'mine'; box(one.id)!.dispatchEvent(new Event('input', { bubbles: true })) })
     /* The quoted words are there twice: which is meant is not said, so nothing is written. */
@@ -199,7 +216,7 @@ describe('the moment after', () => {
   test('held back as out of date meanwhile: refused, and the typed words are still there', async () => {
     const one = propose('old thing', 'new thing')
     await open(one.id)
-    act(() => tag(one.id)!.querySelector<HTMLElement>('[aria-pressed]')!.click())
+    act(() => tag(one.id)!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
     await waitFor(() => expect(box(one.id)).not.toBeNull())
     act(() => { box(one.id)!.value = 'mine'; box(one.id)!.dispatchEvent(new Event('input', { bubbles: true })) })
     meanwhile['/api/proposal'] = () => {
@@ -291,7 +308,9 @@ describe('a change in the file', () => {
     expect(posted[0]!.status).toBe(409)
     expect((diskList()!.body as { proposals: unknown[] }).proposals).toHaveLength(1)
     letGo()
-    await waitFor(() => expect(document.querySelector('.cm-content')!.textContent).toContain('a UNSEEN'))
+    /* The new words where they stand, after the ones that were there. */
+    await waitFor(() => expect(document.querySelector(`ins[data-sugg-come="${id}"]`)?.textContent).toBe('UNSEEN'))
+    expect(document.querySelector(`del[data-sugg-gone="${id}"]`)?.textContent).toBe('tpyo')
   })
 
   test('the author’s own typing in it, saved, can be accepted on its tag at once', async () => {

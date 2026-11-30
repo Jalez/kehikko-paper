@@ -771,8 +771,9 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
   propose_edit: {
     description:
       'Suggest a change to a paper, for the person working on it to accept or reject. This does NOT edit the file: '
-      + 'it puts the change in front of them as a diff of the .tex — what is there in red, what you propose in '
-      + 'green, your reason beside it — with Accept and Reject, and the file is untouched until they accept. Name '
+      + 'it puts the change in front of them in the .tex, where it stands — the words that leave struck through, the '
+      + 'words that come after them, the rest of the passage plain, your reason beside it — with Accept and Decline, '
+      + 'and the file is untouched until they accept. Paper works out which words differ from find and replace. Name '
       + 'the text to replace rather than a byte range, and give enough of it to be unique in the file: the exact '
       + 'source, as read_source shows it, including the line break if it wraps. It is source, so LaTeX markup is '
       + 'welcome on both sides — a citation, a label, a table row. replace takes the place of ALL of find, so whatever '

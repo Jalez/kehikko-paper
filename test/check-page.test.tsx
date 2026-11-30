@@ -204,7 +204,7 @@ describe('accepting one it would not compile with', () => {
     button(one.id, ACCEPT).focus()
     act(() => button(one.id, ACCEPT).click())
     await waitFor(() => expect(word(one.id)).toBe('Accept anyway'))
-    await waitFor(() => expect(document.activeElement).toBe(button(one.id, ACCEPT)))
+    await waitFor(() => expect(document.activeElement === button(one.id, ACCEPT)).toBe(true))
   })
 
   test('declining is as it was', async () => {
@@ -273,7 +273,7 @@ describe('accepting one it would not compile with', () => {
     const one = propose(HEADING, CUT)
     await settled(one.id)
     await open(one.id)
-    act(() => tag(one.id)!.querySelector<HTMLElement>('[aria-pressed]')!.click())
+    act(() => tag(one.id)!.querySelector<HTMLElement>('[data-sugg-open]')!.click())
     await waitFor(() => expect(box(one.id)).not.toBeNull())
     act(() => { box(one.id)!.value = '\\section{Mine}'; box(one.id)!.dispatchEvent(new Event('input', { bubbles: true })) })
     expect(word(one.id)).toBe('Accept as suggested (would not compile)')

@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
 
-import { diffWords, tokenize } from '../latex/diff.ts'
 import { propose, rebase, type Proposal } from '../latex/propose.ts'
 
 /**
@@ -107,46 +106,5 @@ describe('what an applied edit does to a suggestion measured before it', () => {
   test('a shrinking edit shifts the other way', () => {
     const shrunk = { file: 'main.tex', from: 100, to: 120, text: 'x' }
     expect(rebase(at(200, 210), shrunk, fresh)).toMatchObject({ from: 181, to: 191 })
-  })
-})
-
-describe('the picture of the change', () => {
-  test('a changed word reads as a changed word, not as changed letters', () => {
-    /* The whole argument for tokens over characters. A character-level diff of
-       this pair keeps `mark` and reports `et` out, `rm` in — minimal, true, and
-       unreadable. */
-    expect(diffWords('to the market', 'to the farm')).toEqual([
-      { type: 'equal', text: 'to the ' },
-      { type: 'removed', text: 'market' },
-      { type: 'added', text: 'farm' },
-    ])
-  })
-
-  test('two changes in one sentence are two changes', () => {
-    const ops = diffWords('Little piggy went to the market', 'Little red piggy went to the farm')
-    expect(ops.filter((o) => o.type === 'added').map((o) => o.text)).toEqual(['red ', 'farm'])
-    expect(ops.filter((o) => o.type === 'removed').map((o) => o.text)).toEqual(['market'])
-  })
-
-  test('the whitespace between two words survives, so they do not run together', () => {
-    const drawn = diffWords('one two', 'one three')
-      .filter((o) => o.type !== 'removed')
-      .map((o) => o.text)
-      .join('')
-    expect(drawn).toBe('one three')
-  })
-
-  test('runs of one kind are merged, so a rewritten clause is one red box', () => {
-    const ops = diffWords('a b c d', 'a x')
-    expect(ops.filter((o) => o.type === 'removed')).toHaveLength(1)
-  })
-
-  test('an insertion and a deletion are each one op', () => {
-    expect(diffWords('', 'new')).toEqual([{ type: 'added', text: 'new' }])
-    expect(diffWords('old', '')).toEqual([{ type: 'removed', text: 'old' }])
-  })
-
-  test('punctuation is its own token, so a moved comma is a moved comma', () => {
-    expect(tokenize('one, two')).toEqual(['one', ',', ' ', 'two'])
   })
 })

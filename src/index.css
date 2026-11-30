@@ -556,17 +556,52 @@
    its proposed reading, the reason. Answering is the host's header. The
    current one is a little stronger, which is how a person sees which one
    Accept and Reject act on. */
+/* A passage a change is about: only the words that differ are painted. The one
+   being answered has a faint ground, so that its extent is seen. */
 .cm-sugg {
-  background: color-mix(in oklch, var(--gone) 10%, transparent);
-  border-bottom: 1px dashed var(--gone);
   cursor: pointer;
 }
 .cm-sugg.cm-sugg-current {
-  background: color-mix(in oklch, var(--gone) 20%, transparent);
-  border-bottom-style: solid;
+  background: color-mix(in oklch, var(--muted-foreground, gray) 9%, transparent);
 }
-/* A change already in the file: what stands there now is the new text (green);
-   what the baseline had, when shown in its place, is the old (red). */
+.cm-sugg.cm-sugg-wrap {
+  border-bottom: 1px dotted var(--muted-foreground, gray);
+}
+/* What leaves and what comes, in place (`latex/changes.ts`). Struck through and
+   underlined: never the colour alone. The same for words the document holds and
+   for words that are put in beside them. */
+.cm-diff-gone,
+.cm-diff-come {
+  cursor: pointer;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 2px;
+}
+.cm-diff-gone {
+  background: color-mix(in oklch, var(--gone) 13%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: var(--gone);
+}
+.cm-diff-come {
+  background: color-mix(in oklch, var(--arrived) 15%, transparent);
+  text-decoration: underline;
+  text-decoration-color: var(--arrived);
+  text-underline-offset: 2px;
+}
+/* A hair of room between the old and the new where one takes the place of the other: `12` and `3` are not `123`. */
+ins.cm-diff-beside {
+  margin-left: 0.3ch;
+}
+del.cm-diff-beside {
+  margin-right: 0.3ch;
+}
+.cm-diff-gone.cm-sugg-current {
+  background: color-mix(in oklch, var(--gone) 24%, transparent);
+}
+.cm-diff-come.cm-sugg-current {
+  background: color-mix(in oklch, var(--arrived) 27%, transparent);
+}
+/* A change already in the file, read clean: what stands there is the new text. */
 .cm-sugg.cm-sugg-new {
   background: color-mix(in oklch, var(--arrived) 12%, transparent);
   border-bottom-color: var(--arrived);
@@ -577,11 +612,6 @@
 .cm-sugg.cm-sugg-stale {
   background: color-mix(in oklch, var(--muted-foreground, gray) 14%, transparent);
   border-bottom: 1px dotted var(--muted-foreground, gray);
-}
-.cm-sugg-after.cm-sugg-old {
-  background: color-mix(in oklch, var(--gone) 14%, transparent);
-  border-bottom-color: var(--gone);
-  text-decoration: line-through;
 }
 .cm-sugg-held {
   color: var(--gone);

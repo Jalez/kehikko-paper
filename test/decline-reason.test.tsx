@@ -292,7 +292,7 @@ describe('in the page: declining from the tag', () => {
     const answers: unknown[][] = []
     const declining = new Map<string, string>()
     const on = {
-      list: [s], drafts: new Map<string, string>(), declining, toggle() {}, draft() {}, why() {}, version() {}, stopEditing() {}, pick() {},
+      list: [s], drafts: new Map<string, string>(), declining, close() {}, draft() {}, why() {}, version() {}, stopEditing() {}, pick() {},
       answer: (...args: unknown[]) => answers.push(args),
     }
     const tag = new TagWidget(s, on).toDOM()
