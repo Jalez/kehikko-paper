@@ -849,7 +849,9 @@ tool that writes a `.tex`, accepts or cancels a change, or toggles Auto accept**
 `list_proposals` lists everything waiting, staged and in the files:
 `id<TAB>file<TAB>old -> new<TAB>why<TAB>(kind: staged|disk|new|deleted, state:
 pending|out of date (changed|ambiguous|gone), order: n of m, revised, group,
-no reason yet…)`, then recent outcomes and what Auto accept took in.
+no reason yet…)`, and under a suggestion two more lines, `  find: "…"` and
+`  replace: "…"` — the whole stored pair as JSON strings, since *old -> new* is
+only the words that differ — then recent outcomes and what Auto accept took in.
 `explain_change { project, epic, id, why }` records the reason of a change in
 the files.
 
@@ -861,8 +863,10 @@ machine (it survives a restart) and drawn **in the source, where it sits**: the
 quoted passage is marked, and a button on it switches that passage between the
 current text and the proposed text, shown in place (the document itself is not
 changed). The agent's reason is beside it. The result is text: `Filed as <id>.`
-(or `Revised <id> (was pending)`), then `Revision token: <token>`, then one line
-per overlapping suggestion, and a line for the group. A quote or replacement
+(or `Revised <id> (was pending)`), then the resulting change — the lines that go
+(`-`) and come (`+`), and *Removed:* with every stretch that leaves the paper —
+then `Revision token: <token>`, then one line per overlapping suggestion, and a
+line for the group. A quote or replacement
 over 200,000 characters is refused in words that point at editing the file
 directly, which Paper then shows for review.
 
@@ -880,7 +884,15 @@ directly, which Paper then shows for review.
 - **Revise or withdraw.** The token is the proof that the same agent is
   asking. `revise_edit { project, id, token, replace?, why? }` changes the
   replacement and/or the reason of a still pending suggestion, keeping its id
-  (`find` is fixed; a different `find` is a new suggestion). `withdraw_edit
+  (`find` is fixed; a different `find` is a new suggestion). `replace` takes the
+  place of the whole `find`, so a revision that would delete text of the paper
+  the suggestion so far keeps, or leave a brace unbalanced, is refused (2.22.7,
+  #90): the refusal names the text and gives the stored pair in full, and the
+  same call with `deletes: true` does it. Text the suggestion itself added may
+  go freely, and re-wrapping is nothing; a blank line and the end of a comment
+  are text (`latex/kept.ts`). `propose_edit` revising the filer's own pending
+  suggestion is held to the same, except that putting words in the place of
+  words is let through. Both answer with the resulting change. `withdraw_edit
   { project, id, token }` takes it back. Both refuse in words unless the
   suggestion is pending and the token is its own. A revised suggestion is marked
   *revised*. Withdrawing one of a group withdraws the group. Only the token's
