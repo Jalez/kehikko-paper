@@ -1912,14 +1912,14 @@ export function Workspace({
         return out
       }
       const order = stopsNow.current.map((one) => one.key)
-      if (row) quietUntil.current = Date.now() + QUIET_MS
-      else if (decision === 'accept') accepted.current = true
+      quietUntil.current = row ? Date.now() + QUIET_MS : 0
+      if (!row && decision === 'accept') accepted.current = true
       /* Cancelling a change that is already in the file, in an editor that is
          open: the old text goes back as ONE step of the person's own undo, and
          the save that follows is theirs like any other. The baseline is not
          touched, so the change is simply gone. */
       let left: Proposal[] | null = null
-      if (decision === 'reject' && stop.members.every((m) => m.kind === 'disk')) {
+      if (decision === 'reject' && stop.members.every((m) => m.kind === 'disk') && taken.every((m) => stop.ids.includes(m.id))) {
         const control = controls.current.get(`${paper.epic}\0${stop.file}`)
         const spots = (placedBy.get(stop.file) ?? NO_PLACED).filter(({ p }) => stop.ids.includes(p.id))
         if (control && spots.length === stop.members.length && spots.every(({ at }) => at !== null)) {
@@ -2136,6 +2136,7 @@ export function Workspace({
     const one = proposals.find((p) => p.id === id)
     if (!one || !canShow(one)) return
     quietUntil.current = 0
+    shownAt.current = Date.now()
     const stay = sourceInSight()
     const stop = stopsNow.current.find((s) => s.ids.includes(id))
     if (stop) {
@@ -2171,6 +2172,14 @@ export function Workspace({
     },
     [onDraft],
   )
+  /* While the list is in front what is in sight of the source beside it stays where it is, though what is above it
+     comes and goes with the answers: an editor's own guess at that is out by as much as it has not measured yet. */
+  const shownAt = useRef(0)
+  const keepStill = useCallback(() => {
+    /* Not under the person's own typing, nor while Show is taking it somewhere. */
+    if (tabRef.current !== 'changes' || Date.now() - shownAt.current < 3500 || editorBox.current?.contains(document.activeElement)) return
+    for (const one of controls.current.values()) one.hold()
+  }, [])
   /* What the header's items, the footer's and the keys act on: the list's row while the list is in front, unless the person is in the source beside it. */
   const inTheList = () => tabRef.current === 'changes' && !(editorBox.current?.contains(document.activeElement) ?? false)
   const answerHere = (decision: 'accept' | 'reject') => {
@@ -2621,6 +2630,7 @@ export function Workspace({
         suggestions={inlineBy.get(name) ?? NO_SUGGESTIONS}
         drafts={drafts.current}
         onDraft={onDraft}
+        onRedraw={keepStill}
         onCloseBox={closeBox}
         onAnswerSuggestion={(key, decision, confirm, reason, asFiled) => void answerCurrent(decision, key, confirm, reason, asFiled)}
         onPlace={toPlace}

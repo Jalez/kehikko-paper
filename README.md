@@ -782,7 +782,8 @@ more leave one place of a group and come in another.
   above it was answered takes no press for half a second.
 - **Edit** opens the whole new text in a box in the row. It is the same draft as in the
   source: typed in one, shown in the other, and one box at a time.
-- **The source is not moved**: not by opening the list, an answer, what lands because
+- **The source is not moved** (what is in sight of it stays where it is, though tags
+  above it come and go): not by opening the list, an answer, what lands because
   of one, or what arrives while the list is in front. *Show in the source* goes there
   (and to that version), and keeps the list where the source is beside it.
 - **Keys**: one row is current and in the tab order with its buttons. `↑` `↓` `Home`
@@ -790,8 +791,8 @@ more leave one place of a group and come in another.
   is in front and the person is not in the source beside it, and so are the header's
   items. After an answer, here or anywhere, the focus goes to the next row and not to
   its button.
-- **Which are listed**: the files shown (a part pick narrows it, and says how many it
-  leaves out), all or one of *Suggested*, *In the files*, *Out of date*, with how many.
+- **Which are listed**: the files shown (a part pick narrows it, and nothing is said
+  of it but where it leaves none), all or one of *Suggested*, *In the files*, *Out of date*, with how many.
 - **Long**: what leaves and comes is whole; more than 600 characters that stay are
   folded to their ends, and a new file to its first 3,000, until pressed. Hundreds of
   rows are drawn 40 at a time, and one further down is gone to at once. Rows that come

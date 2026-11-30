@@ -18,8 +18,10 @@ const change = (over: Partial<Proposal> = {}): Proposal => {
 function random(seed: number) {
   let s = seed
   return (most: number) => {
-    s = (s * 1103515245 + 12345) & 0x7fffffff
-    return s % most
+    s = (s + 0x6d2b79f5) | 0
+    let t = Math.imul(s ^ (s >>> 15), 1 | s)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * most)
   }
 }
 
@@ -98,6 +100,15 @@ describe('what is listed', () => {
     /* Declining either declines both; as the door answers it. */
     expect(declinedWith([other, ...g], other).map((p) => p.id).sort()).toEqual([other, ...g].map((p) => p.id).sort())
     expect(declinedWith([other, ...g], g[0]!).map((p) => p.id)).toEqual(g.map((p) => p.id))
+  })
+
+  test('a filter never parts versions: a card with one of a kind is there whole', () => {
+    const cards = cardsOf([change({ alt: 'v', from: 5 }), change({ alt: 'v', from: 5, kind: 'disk' }), change({ from: 90 })], ['main.tex'])
+    expect(countsOf(cards).by).toEqual({ staged: 2, disk: 1, stale: 0 })
+    expect(filtered(cards, 'disk').map((card) => card.changes.length)).toEqual([2])
+    expect(filtered(cards, 'staged')).toHaveLength(2)
+    expect(filtered(cards, 'stale')).toEqual([])
+    expect(filtered(cards, null)).toEqual(cards)
   })
 
   test('what is in the file comes before what was suggested for it', () => {
@@ -219,6 +230,31 @@ describe('what a row draws', () => {
         expect(pieces.filter((one) => one.how !== 'gone' && one.how !== 'same').map((one) => one.text).join('').length).toBeLessThanOrEqual(now.length)
       }
     }
+  })
+
+  test('of what is the same but for its lines, the side the file holds is the one drawn over it', () => {
+    /* Other lengths on either side: a mark after it stands where it says only if the right one is counted. */
+    for (const [a, b] of [['one   \n  two three', 'one two 3'], ['one two three', 'one\n\t two 3'], ['x\r\ny z', 'x y q']] as const) {
+      for (const side of ['staged', 'disk'] as const) {
+        const pieces = piecesOf(side, segmentsOf(side, a, b, {}))
+        expect(pieces.filter((one) => one.held).map((one) => one.text).join('')).toBe(a)
+        expect(pieces.some((one) => one.how === 'same')).toBe(true)
+        expect(pieces.filter((one) => one.how === (side === 'staged' ? 'gone' : 'come')).map((one) => one.text)).toEqual([a.split(/\s+/).at(-1)!])
+      }
+    }
+    const r = random(11)
+    const few = ['one', 'two', ' ', '\n', '  \n\t', '\n\n', '%', '\r\n']
+    let differed = 0
+    for (let i = 0; i < 800; i++) {
+      const some = () => Array.from({ length: 2 + r(9) }, () => few[r(few.length)]!).join('')
+      const [a, b] = [some(), some()]
+      for (const side of ['staged', 'disk'] as const) {
+        const segments = segmentsOf(side, a, b, {})
+        if (segments.some((one) => one.same && one.old !== one.new)) differed += 1
+        expect(piecesOf(side, segments).filter((one) => one.held).map((one) => one.text).join('')).toBe(a)
+      }
+    }
+    expect(differed).toBeGreaterThan(100)
   })
 
   test('the text round it never runs away, and never cuts a character in half', () => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { EditorView } from '@codemirror/view'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { useEffect } from 'react'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,7 +15,7 @@ import { forgetAllProposals, outcomesFor, restartProposals } from '../proposals.
 import { forgetReview } from '../review.ts'
 import { standIn } from '../src/api.ts'
 import { App } from '../src/app.tsx'
-import { SourceEditor } from '../src/editor/source-editor.tsx'
+import { SourceEditor, type EditorProps } from '../src/editor/source-editor.tsx'
 import type { PreviewProps } from '../src/pdf/pdf-view.tsx'
 import { desk, until } from './fake-engine.ts'
 import { options, pane, press, row as item } from './menu.ts'
@@ -64,6 +65,8 @@ beforeEach(() => {
   write(SOURCE)
   forgetAllProposals()
   posted = []
+  asked = []
+  kept = 0
   meanwhile = {}
   answers = answerAt
   address(project, EPIC)
@@ -103,6 +106,20 @@ const propose = (find: string, replace: string, extra: Record<string, unknown> =
 const list = () => (answerAt('GET', '/api/proposals', q(), null)!.body as unknown as { proposals: Proposal[] }).proposals
 const elsewhere = (id: string, decision: 'accept' | 'reject') => answerAt('POST', '/api/proposal', q(), { id, decision, seen: seenNow(project, EPIC) }, TICKET)!
 
+/** Every place the page has asked the editor to go to. */
+let asked: string[] = []
+let kept = 0
+const Spied = (props: EditorProps) => {
+  if (props.jump) asked.push(`${props.jump.nonce}`)
+  /* And every time it was asked to keep what is in sight where it is: it has no layout here to be seen doing it. */
+  useEffect(() => {
+    const { control, key } = props.memory ?? {}
+    const own = key === undefined ? undefined : control?.get(key)
+    if (!own || !control || key === undefined) return
+    control.set(key, { ...own, hold: () => { kept += 1; own.hold() } })
+  }, [])
+  return <SourceEditor {...props} />
+}
 const Stub = (_: PreviewProps) => <div data-testid="preview" />
 const wait = (ms = 30) => act(async () => { await new Promise((done) => setTimeout(done, ms)) })
 /** Longer than a press is held off after rows moved up. */
@@ -127,7 +144,7 @@ const hear = async () => {
   await wait()
 }
 const open = async (n: number) => {
-  const view = render(<App editor={SourceEditor} preview={Stub} saveDelay={15} settle={5} />)
+  const view = render(<App editor={Spied} preview={Stub} saveDelay={15} settle={5} />)
   await waitFor(() => expect($('.cm-content')?.textContent).toContain('First part'))
   press('pane', 'changes')
   await waitFor(() => expect(rows()).toHaveLength(n))
@@ -136,7 +153,7 @@ const open = async (n: number) => {
 }
 const view = () => EditorView.findFromDOM($('.cm-editor')!)!
 /** What is in the editor, what is selected in it, and every jump it has made: what the list must leave alone. */
-const still = () => ({ selection: view().state.selection.main.toJSON(), scroll: $('.cm-scroller')!.scrollTop })
+const still = () => ({ gone: [...new Set(asked)].join(), selection: view().state.selection.main.toJSON(), scroll: $('.cm-scroller')!.scrollTop })
 
 describe('what is in it', () => {
   test('a suggestion: what leaves and what comes, the reason, who, the place, and its buttons with names', async () => {
@@ -661,6 +678,39 @@ describe('the source is left alone', () => {
     expect(still()).toEqual(was)
   })
 
+  test('what is in sight of it is kept where it is, through an answer and an arrival; not while it is in front, typed in or being shown a place', async () => {
+    const [a, b, c] = many()
+    await open(3)
+    await wait(60)
+    kept = 0
+    click(accept(a!.id))
+    await waitFor(() => expect(view().state.doc.toString()).toContain('a typo in'))
+    expect(kept).toBeGreaterThan(0)
+    await wait(60)
+    kept = 0
+    propose('The frist', 'The first', { agent: 'late' })
+    await hear()
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    await wait(60)
+    expect(kept).toBeGreaterThan(0)
+    /* Typed in. */
+    kept = 0
+    act(() => view().focus())
+    act(() => view().dispatch({ changes: { from: SOURCE.indexOf('\\end{document}') - 1, insert: ' Typed.' } }))
+    await wait(60)
+    expect(kept).toBe(0)
+    /* Being shown a place, and in front. */
+    act(() => view().contentDOM.blur())
+    click($(`[data-change-show="${b!.id}"]`))
+    await waitFor(() => expect(pane()).toBe('source'))
+    await wait(60)
+    kept = 0
+    click($(`.cm-content [data-sugg-tag="${c!.id}"] [data-sugg-answer="accept"]`))
+    await waitFor(() => expect(disk()).toContain('a last'))
+    await wait(60)
+    expect(kept).toBe(0)
+  })
+
   test('Show goes there, and to the version that was pressed', async () => {
     many()
     const other = propose('And a lsat', 'And the last', { agent: 'zz' })
@@ -874,10 +924,7 @@ describe('while it is open', () => {
     act(() => row(a.id).focus())
     const out = document.createElement('button')
     document.body.append(out)
-    act(() => {
-      fireEvent.pointerDown(out)
-      out.focus()
-    })
+    act(() => out.focus())
     elsewhere(a.id, 'accept')
     await hear()
     await waitFor(() => expect(rows()).toHaveLength(1))

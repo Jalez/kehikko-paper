@@ -74,7 +74,7 @@ export interface AnswerHow {
 export interface ChangesPaneProps {
   cards: readonly Card[]
   proposals: readonly Proposal[]
-  /** Changes in files that are not shown: the picked parts leave them out. */
+  /** How many there are in files that are not shown, the picked parts leaving them out. Said only where that leaves the list empty, as on the PDF. */
   outside: number
   filter: Filter | null
   onFilter(filter: Filter | null): void
@@ -452,11 +452,6 @@ export function ChangesPane(props: ChangesPaneProps) {
         <ol className="m-0 list-none p-0" data-changes-drawn={drawn.length} data-changes-of={cards.length}>
           {list}
         </ol>
-        {props.outside > 0 && (
-          <p className="text-muted-foreground px-2 py-1" data-changes-outside>
-            {props.outside === 1 ? 'One more change is' : `${props.outside} more changes are`} in files that are not shown: the picked parts leave them out.
-          </p>
-        )}
       </div>
     </div>
   )
