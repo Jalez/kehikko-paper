@@ -787,7 +787,10 @@ project and epic on this machine. **Auto accept changes** (default off): changes
 found in the files after it was turned on are taken in as they arrive (the
 baseline moves; nothing is written to the paper) and an agent's staged
 suggestions are accepted as they arrive; what was already waiting is left for a
-person. They stay listed (*N accepted automatically · cancel the last*, and an
+person. That is the one way words are taken unseen: it is the person's yes in
+advance, to the words as they arrived. A suggestion revised before it could be
+taken is left for the person, and so is a newcomer to a group, or over the words
+of something, that was already waiting. They stay listed (*N accepted automatically · cancel the last*, and an
 *Accepted changes* list in Run); the 40 most recent are kept on the machine
 (old text, new text, why, time) and the last can be cancelled, which restores the
 old words in the file and in the baseline. **Jump to next change** (default
@@ -946,6 +949,20 @@ How a person reaches each action:
   and as proposed, and *Show*, which goes back to it. On one you declined a
   reason can be added, changed or cleared (`POST /api/review`, `action:
   'decline-reason'`).
+- **Only words the person has seen are answered** (2.23.1, #90). `POST
+  /api/proposal` carries `seen`: for the change answered, its group and its other
+  versions, a fingerprint of the words the page drew (`latex/seen.ts`; not the
+  place, not the reason). When one reads otherwise now, or there is one more, the
+  answer is 409 with `changed: true` and the list as it is, and nothing is
+  accepted, declined or put back; an answer without `seen` is refused the same.
+  Accept needs the version taken and its group seen; other versions of the
+  passage are set aside as before. The page then shows the new words in place with
+  their buttons, and says so; typed words are kept, with the new suggestion shown
+  under them. A press within 0.8 s of the words changing is taken to be about the
+  ones before. What is seen is taken before the editor's text is saved, except
+  that a change in a file the author was typing in is as the editor shows it. All
+  ways of answering go through this: the tag, the header, the keys, *Accept all*
+  (which takes what still reads as it did when pressed, and says what it left).
 - **Accepting one version of a passage** sets aside only the versions about the
   same words as it (#70): they are kept as `dropped` with `supersededBy`, never
   as declined by the author, and `list_proposals` says *superseded*. Other

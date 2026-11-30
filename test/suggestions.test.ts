@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { forgetAllProposals } from '../proposals.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * A suggestion's life after it is filed: revised or withdrawn by the agent that
@@ -65,7 +66,7 @@ function list() {
   return (r?.body as { proposals: Record<string, unknown>[] }).proposals
 }
 function decide(id: string, decision: string, more: Record<string, unknown> = {}) {
-  return answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), { id, decision, ...more }, TICKET)
+  return answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), { id, decision, seen: seenNow(project, 'a-paper'), ...more }, TICKET)
 }
 
 describe('revise and withdraw', () => {

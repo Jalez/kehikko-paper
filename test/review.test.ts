@@ -9,6 +9,7 @@ import { accept as takeIn, grouping, hunkIds, hunksOf, ownSave, revert } from '.
 import { forgetAllProposals, restartProposals } from '../proposals.ts'
 import { paperState } from '../machine.ts'
 import { forgetReview, restartReview } from '../review.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * Review is triggered by the state of the files.
@@ -66,7 +67,7 @@ function listing(): Listing {
 const changes = () => listing().proposals
 const disk = () => changes().filter((c) => c.kind === 'disk')
 function decide(id: string, decision: 'accept' | 'reject', extra: Record<string, unknown> = {}) {
-  return answer('POST', '/api/proposal', params(), { id, decision, ...extra }, TICKET)
+  return answer('POST', '/api/proposal', params(), { id, decision, seen: seenNow(project, 'a-paper'), ...extra }, TICKET)
 }
 function review(body: Record<string, unknown>) {
   return answer('POST', '/api/review', params(), body, TICKET)

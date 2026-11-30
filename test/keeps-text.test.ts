@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { lostBetween } from '../latex/kept.ts'
 import { forgetAllProposals, restartProposals } from '../proposals.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * A suggestion's `replace` takes the place of the WHOLE `find`, and what is
@@ -71,7 +72,7 @@ type Item = { id: string; text: string; was_text: string; revisions?: number; as
 const list = (): Item[] =>
   ((answer('GET', '/api/proposals', new URLSearchParams({ epic: 'a-paper', project }), null)?.body as { proposals: Item[] }).proposals)
 const accept = (id: string) =>
-  answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), { id, decision: 'accept' }, TICKET)
+  answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), { id, decision: 'accept', seen: seenNow(project, 'a-paper') }, TICKET)
 
 /** One passage, the suggestion made about it, and the fragment an agent sent as its revision. */
 const SHAPES = [

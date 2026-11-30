@@ -43,7 +43,7 @@ export const HELP = {
       title: 'Rules',
       points: [
         'A paper is a folder with a main.tex in it, under the project’s .kehikot/paper folder, named for its epic.',
-        'Any change to a file Paper shows is a change to review, whoever made it. Nothing an agent suggests is in the file until you accept it.',
+        'Any change to a file Paper shows is a change to review, whoever made it. Nothing an agent suggests is in the file until you accept it, and what you accept is the words you were shown: if they changed meanwhile, you are shown the new ones first. Auto accept takes what arrives without showing it.',
         'If the file changed on disk while you typed, nothing is written over it: you choose Take the disk’s or Keep mine.',
         'Compiling needs a LaTeX engine; without one the PDF side offers to install one.',
       ],

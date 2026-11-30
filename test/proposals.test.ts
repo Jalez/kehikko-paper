@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { forgetAllProposals } from '../proposals.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * A change an agent suggested, and what a person answering it does to the file.
@@ -88,7 +89,7 @@ function pending(): { id: string; from: number; to: number; text: string; was_te
 }
 
 function decide(id: string, decision: string, ticket: string | null = TICKET) {
-  return answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), { id, decision }, ticket)
+  return answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), { id, decision, seen: seenNow(project, 'a-paper') }, ticket)
 }
 
 describe('nothing an agent can reach writes', () => {

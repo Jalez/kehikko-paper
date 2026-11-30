@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { acceptMessage, commitPaper, saveMessage, standing } from '../git.ts'
 import { forgetAllProposals } from '../proposals.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * A change accepted here makes a commit, and the commit is only ever the paper.
@@ -114,6 +115,7 @@ function accept(id: string) {
   return answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), {
     id,
     decision: 'accept',
+    seen: seenNow(project, 'a-paper'),
     }, TICKET)
 }
 

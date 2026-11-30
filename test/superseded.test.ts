@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { forgetAllProposals, outcomesFor } from '../proposals.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * #70: accepting one suggestion set aside every suggestion linked to it through a chain of overlaps,
@@ -56,7 +57,7 @@ const pending = () =>
   ((answer('GET', '/api/proposals', new URLSearchParams({ epic: 'a-paper', project }), null)?.body as { proposals: { id: string; alt?: string }[] })
     .proposals)
 const decide = (id: string, decision: string) =>
-  answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), { id, decision }, TICKET)
+  answer('POST', '/api/proposal', new URLSearchParams({ epic: 'a-paper', project }), { id, decision, seen: seenNow(project, 'a-paper') }, TICKET)
 
 describe('accepting one version of a passage', () => {
   test('sets aside only what overlaps it, as superseded, and leaves the rest of the chain pending', () => {

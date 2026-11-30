@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { forgetAllProposals, keep, pendingFor } from '../proposals.ts'
 import { hashesOf } from '../store.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * The doors' side of a file that moved while nobody here was writing it.
@@ -130,6 +131,7 @@ describe('/api/proposals is measured against the disk', () => {
     const accepted = answer('POST', '/api/proposal', new URLSearchParams({ project, epic }), {
       id: filed!.id,
       decision: 'accept',
+      seen: seenNow(project, epic),
     }, TICKET)
     expect(accepted?.status).toBe(200)
     expect(readFileSync(main, 'utf8')).toContain('one an agent will propose')

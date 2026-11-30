@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { forgetAllProposals } from '../proposals.ts'
 import { hashesOf, readPaper } from '../store.ts'
+import { seenNow } from './seen-now.ts'
 
 /**
  * #71: a paper built two ways from one folder. `main.tex` is the preview this module reads and
@@ -63,7 +64,7 @@ const suggest = (file: string, find: string, replace: string) =>
   tool('propose_edit', { project, epic: 'thesis', file, find, replace, why: 'Keep the builds in step.' })
 const idOf = (said: string) => said.replace(/^Filed as (\S+)\..*$/s, '$1')
 const decide = (id: string, decision: string) =>
-  answer('POST', '/api/proposal', new URLSearchParams({ epic: 'thesis', project }), { id, decision }, TICKET)
+  answer('POST', '/api/proposal', new URLSearchParams({ epic: 'thesis', project }), { id, decision, seen: seenNow(project, 'thesis') }, TICKET)
 
 describe('the files of another build', () => {
   test('another root and every file it names are files of the paper, outside the reading view', () => {

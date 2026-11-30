@@ -29,6 +29,7 @@ import { MAX_EDIT_BYTES, bytesOf } from './latex/edit.ts'
 import { plainText, spanOf } from './latex/parse.ts'
 import { changeSaid, lostBetween, type Lost } from './latex/kept.ts'
 import { propose, droppedBecause, refile } from './latex/propose.ts'
+import { LOOK_AGAIN, allSeen, relatedTo } from './latex/seen.ts'
 import { ID, MANIFEST, VERSION } from './manifest.ts'
 import { vouched } from './stale.ts'
 import { digestReasons } from './tell.ts'
@@ -1862,7 +1863,7 @@ export function answerAt(
 
     /* The other versions of this passage, if it has any: answering one answers
        the item. Read before anything changes the files. */
-    const { mates, answered } = (() => {
+    const { mates, answered, related } = (() => {
       /* Not `everything`: that measures the suggestions against the disk, and an
          answer is measured against the page's hash, not smoothed over first. */
       const ctxNow = ctxOf(project, epic)
@@ -1870,7 +1871,7 @@ export function answerAt(
       const me = all.find((p) => p.id === id)
       /* What this answer is about: the change, and the group it was filed in. */
       const answered = me ? all.filter((p) => p.id === id || (me.group !== undefined && p.group === me.group)) : []
-      return { mates: me?.alt ? all.filter((p) => p.alt === me.alt && !answered.includes(p)) : [], answered }
+      return { mates: me?.alt ? all.filter((p) => p.alt === me.alt && !answered.includes(p)) : [], answered, related: me ? relatedTo(all, id) : [] }
     })()
     const answerMates = (how: 'accept' | 'reject') => {
       for (const mate of mates) {
@@ -1901,6 +1902,19 @@ export function answerAt(
         const hit = answered.find((took) => members.some((member) => sameWords(member, took)))
         if (!hit) continue
         for (const member of members) settle(project, epic, member.id, 'dropped', { supersededBy: hit.id })
+      }
+    }
+
+    /* Only words the person has seen (#90). The page says what it drew, and what reads otherwise now
+       is not answered: not accepted, and not declined or put back either — cancelling a change in the
+       files writes over them. Accepting one version of a passage needs that version (and its group)
+       seen; the others are set aside, kept and listed, so one that has just arrived does not stand in
+       the way. Declining answers them all. */
+    if ((decision === 'accept' || decision === 'reject') && answered.length && !allSeen(decision === 'accept' ? answered : related, body?.seen)) {
+      const all = everything(project, epic)
+      return {
+        status: 409,
+        body: { ok: false, changed: true, error: LOOK_AGAIN, paper: readPaper(epic, project), proposals: all.proposals, ...reviewFacts(all.review, project, epic) },
       }
     }
 
@@ -1940,12 +1954,20 @@ export function answerAt(
       }
     }
 
+    const notThere = (): Reply => {
+      const all = everything(project, epic)
+      return {
+        status: 404,
+        body: { ok: false, changed: true, error: 'There is no suggestion by that name waiting here.', proposals: all.proposals, ...reviewFacts(all.review, project, epic) },
+      }
+    }
+
     /* Rejecting writes nothing, and this is the line that says so: the file is
        never opened. A rejected suggestion leaves the paper byte-identical
        because there is no path from here to a filesystem call at all. */
     if (decision === 'reject') {
       const one = proposalById(project, epic, id)
-      if (!one) return bad('There is no suggestion by that name waiting here.', 404)
+      if (!one) return notThere()
       /* A group is answered as one: half a move is not a change anybody asked for. */
       for (const member of groupOf(project, epic, one)) decline(member.id)
       answerMates('reject')
@@ -1956,7 +1978,7 @@ export function answerAt(
     if (decision !== 'accept') return bad('A suggestion is accepted or rejected, and this said neither.')
 
     const proposal = proposalById(project, epic, id)
-    if (!proposal) return bad('There is no suggestion by that name waiting here.', 404)
+    if (!proposal) return notThere()
 
     /* The author's own wording, where they changed the proposed text before
        accepting. `replaces` is id -> the whole replacement for what the agent
