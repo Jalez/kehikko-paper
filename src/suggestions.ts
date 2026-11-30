@@ -96,6 +96,29 @@ export function stepPlace(stops: readonly Stop[], from: string | null, by: 1 | -
 }
 
 /**
+ * Every member of the group `p` was filed in, in the order they are in the file; `p` alone when it is in none.
+ *
+ * Over all the stops, not `p`'s own: a member whose words somebody else suggested other words for is in
+ * the stop of those versions (`stopKeyOf`), and it is still one of the group's places — the answer at any
+ * of them takes it too. Counted by the stop, a group of three said "place 1 of 2".
+ */
+export function groupMembers(stops: readonly Stop[], p: Proposal): Proposal[] {
+  if (!p.group) return [p]
+  const found = stops.flatMap((stop) => stop.members).filter((m) => m.group === p.group)
+  return found.length ? found.sort((a, b) => a.from - b.from || a.at - b.at) : [p]
+}
+
+/** The next or previous place of the group the suggestion `id` is in, wrapping. Null when it is in none, or alone in it. */
+export function stepInGroup(stops: readonly Stop[], id: string, by: 1 | -1): { stop: Stop; member: Proposal } | null {
+  const from = stops.flatMap((stop) => stop.members).find((m) => m.id === id)
+  if (!from) return null
+  const all = groupMembers(stops, from)
+  if (all.length < 2) return null
+  const member = all[(all.findIndex((m) => m.id === id) + by + all.length) % all.length]!
+  return { stop: stops.find((stop) => stop.ids.includes(member.id))!, member }
+}
+
+/**
  * "2 of 5", or null when `current` is not one of them. For a group, which of its
  * places `id` is: "1 of 6 places", or "2 of 5 · place 1 of 6" among others.
  */
@@ -103,9 +126,11 @@ export function position(stops: readonly Stop[], current: string | null, id: str
   const at = current === null ? -1 : stops.findIndex((s) => s.key === current)
   if (at < 0) return null
   const stop = stops[at]!
-  const n = stop.versions ? -1 : stop.members.findIndex((m) => m.id === id)
-  if (n < 0 || stop.members.length < 2) return `${at + 1} of ${stops.length}`
-  return stops.length === 1 ? `${n + 1} of ${stop.members.length} places` : `${at + 1} of ${stops.length} · place ${n + 1} of ${stop.members.length}`
+  const member = stop.members.find((m) => m.id === id)
+  const all = member ? groupMembers(stops, member) : []
+  const n = all.findIndex((m) => m.id === id)
+  if (n < 0 || all.length < 2) return `${at + 1} of ${stops.length}`
+  return stops.length === 1 ? `${n + 1} of ${all.length} places` : `${at + 1} of ${stops.length} · place ${n + 1} of ${all.length}`
 }
 
 /**

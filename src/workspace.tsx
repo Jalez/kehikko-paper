@@ -30,7 +30,7 @@ import type { PdfMark, Preview } from './pdf/pdf-view.tsx'
 import { endOfPick, placeWord, wholeWords } from './pdf/words.ts'
 import { keyOf, received } from './pointed.ts'
 import { LOOK_AGAIN, relatedTo, seenOf, wordsOf } from '../latex/seen.ts'
-import { placement, position as positionOf, stepPlace, stopKeyOf, stopsOf, type Place } from './suggestions.ts'
+import { groupMembers, placement, position as positionOf, stepInGroup, stepPlace, stopKeyOf, stopsOf } from './suggestions.ts'
 import type { InlineSuggestion } from './editor/source-editor.tsx'
 import { BrokeNotice } from './broke.tsx'
 import { anchorWas, forgetAnchor, keptPlace, pdfWas, placeWas, rememberAnchor, rememberPdf, rememberPlace, rememberSaid, rememberSpot, saidWas, spotWas } from './remembered.ts'
@@ -1680,6 +1680,7 @@ export function Workspace({
       if (!stop) continue
       /* Of several versions of one passage only the one shown is drawn. */
       if (stop.versions && stop.lead.id !== p.id) continue
+      const group = groupMembers(stops, p)
       out.push({
         id: p.id,
         key,
@@ -1691,8 +1692,8 @@ export function Workspace({
         armed: key === armedKey,
         why: p.why,
         revisions: p.revisions ?? 0,
-        count: stop.versions ? 1 : stop.members.length,
-        ...(stop.versions || stop.members.length < 2 ? {} : { place: stop.members.findIndex((m) => m.id === p.id) + 1 }),
+        count: group.length,
+        ...(group.length < 2 ? {} : { place: group.findIndex((m) => m.id === p.id) + 1 }),
         tag: true,
         mine: editing !== null && stop.ids.includes(editing),
         ...(stop.versions ? { versions: stop.members.length, version: stop.members.indexOf(stop.lead) + 1 } : {}),
@@ -1957,9 +1958,11 @@ export function Workspace({
   /** The next or previous place of the group this one is in, from its own tag. */
   const toPlace = useCallback(
     (id: string, by: 1 | -1) => {
-      const stop = stopsNow.current.find((one) => one.ids.includes(id))
-      const to: Place | null = stop ? stepPlace([stop], id, by) : null
-      if (to) visit(to.stop, { member: to.member })
+      const to = stepInGroup(stopsNow.current, id, by)
+      if (!to) return
+      /* A place with versions is gone to as the group's own words, whichever was shown there. */
+      if (to.stop.versions) setShownVersion((was) => new Map(was).set(to.stop.key, to.stop.members.indexOf(to.member)))
+      visit(to.stop, { member: to.member })
     },
     [visit],
   )
