@@ -79,7 +79,12 @@ export interface EditorProps {
   /** Switch a suggestion (by stop key) between the current and the proposed reading. */
   onToggleSuggestion?(key: string): void
   /** Accept change / Cancel change on a tag: answers THAT suggestion (its group, by stop key), not the current one. `confirm` is said by the second press that deletes a new file. */
-  onAnswerSuggestion?(key: string, decision: 'accept' | 'reject', confirm?: boolean, reason?: string): void
+  /** `asFiled`: Accept as the agent suggested it, without what the author typed. */
+  onAnswerSuggestion?(key: string, decision: 'accept' | 'reject', confirm?: boolean, reason?: string, asFiled?: boolean): void
+  /** Go to the next or previous place of the group this suggestion is in. */
+  onPlace?(id: string, by: 1 | -1): void
+  /** The author's caret went into a suggestion's edit box: that one is being edited. */
+  onEditSuggestion?(id: string): void
   /** Show the next version of a passage that has several (two filers, or a suggestion and a change in the file). */
   onVersion?(key: string): void
   /** The author wrote (or changed) the reason on a tag: saved beside the change, by its id. */
@@ -146,10 +151,13 @@ export interface InlineSuggestion {
   armed: boolean
   why: string
   revisions: number
-  /** Members of its group (1 = not in one). The tag is drawn on the first only. */
+  /** Members of its group (1 = not in one), and which of them this is, from 1. Every one has a tag: a place without buttons is a change that cannot be answered where it is read. */
   count: number
+  place?: number
   tag: boolean
   editing: boolean
+  /** This one, or another of its group, is being edited: Accept my version is offered beside Accept. */
+  mine?: boolean
   /** What the agent proposed, to tell an adjusted draft from it. */
   proposed: string
   /**
@@ -176,7 +184,10 @@ type Suggesting = {
   list: readonly InlineSuggestion[]
   drafts: Map<string, string>
   toggle(key: string): void
-  answer(key: string, decision: 'accept' | 'reject', confirm?: boolean, reason?: string): void
+  answer(key: string, decision: 'accept' | 'reject', confirm?: boolean, reason?: string, asFiled?: boolean): void
+  /** Go to another place of the group, and: the edit box took the caret. */
+  place?(id: string, by: 1 | -1): void
+  edit?(id: string): void
   /** Tags whose Decline field is open, by suggestion id, with what is typed in it. */
   declining?: Map<string, string>
   draft(id: string, text: string): void
@@ -198,6 +209,43 @@ export const DECLINE_REASON_MAX = 1000
  */
 const decliningNow = new Map<string, string>()
 
+/** Whether the author's own words are to be had for this stop: one of its members is being edited, or was changed. */
+function hasMine(on: Suggesting, one: InlineSuggestion): boolean {
+  return on.list.some((m) => m.key === one.key && m.kind === 'staged' && (m.mine === true || m.editing || (on.drafts.get(m.id) ?? m.proposed) !== m.proposed)) || one.mine === true || one.editing
+}
+
+/**
+ * Whose words the buttons of a tag take. With the author's own to be had there
+ * are two ways to accept and each says which it is; with none there is one.
+ * Painted on the tags as they stand, since typing in the box rebuilds none.
+ */
+function paintMine(tag: Element, mine: boolean): void {
+  const own = tag.querySelector<HTMLElement>('[data-sugg-mine]')
+  const accept = tag.querySelector<HTMLElement>('[data-sugg-answer="accept"]')
+  if (!own || !accept) return
+  own.hidden = !mine
+  const word = accept.querySelector('[data-sugg-word]')
+  if (word) word.textContent = mine ? 'Accept as suggested' : 'Accept change'
+  accept.setAttribute('aria-label', (accept.getAttribute('aria-label') ?? '').replace(/^[^:]*/, mine ? 'Accept as suggested' : 'Accept change'))
+  const key = accept.querySelector<HTMLElement>('kbd')
+  if (key) key.hidden = mine
+}
+
+/**
+ * The edit the caret has been put in, by suggestion id. Once per edit: a box is
+ * drawn again whenever its line is (a click on another line does it), and one
+ * that took the caret each time could not be clicked away from.
+ */
+let entered: string | null = null
+function enter(id: string, area: HTMLElement): void {
+  if (entered === id) return
+  entered = id
+  area.focus()
+}
+
+/** What a drawn box was made for, so that one drawn again for the same words keeps its box, its caret and its undo. */
+const boxes = new WeakMap<HTMLElement, InlineSuggestion>()
+
 class ProposedWidget extends WidgetType {
   constructor(
     readonly one: InlineSuggestion,
@@ -214,9 +262,24 @@ class ProposedWidget extends WidgetType {
       other.one.kind === this.one.kind
     )
   }
+  /* Going into or out of editing is not another box: the one there keeps what is typed in it. */
+  updateDOM(dom: HTMLElement): boolean {
+    const had = boxes.get(dom)
+    const { one } = this
+    if (!had || had.id !== one.id || had.key !== one.key || had.replacement !== one.replacement || had.current !== one.current || had.kind !== one.kind || had.held !== one.held) return false
+    boxes.set(dom, one)
+    if (one.editing && !had.editing) {
+      queueMicrotask(() => {
+        const area = dom.isConnected ? dom.querySelector('textarea') : null
+        if (area) enter(one.id, area)
+      })
+    }
+    return true
+  }
   toDOM(): HTMLElement {
     const { one, on } = this
     const span = document.createElement('span')
+    boxes.set(span, one)
     span.className = `cm-sugg-after${one.current ? ' cm-sugg-current' : ''}${one.kind === 'disk' ? ' cm-sugg-old' : ''}`
     span.setAttribute('data-sugg', one.id)
     span.setAttribute('data-sugg-after', '')
@@ -244,9 +307,13 @@ class ProposedWidget extends WidgetType {
     area.addEventListener('input', () => {
       on.drafts.set(one.id, area.value)
       on.draft(one.id, area.value)
-      const mark = area.ownerDocument.querySelector(`[data-sugg-tag="${CSS.escape(one.id)}"] .cm-sugg-adj`)
-      if (mark instanceof HTMLElement) mark.hidden = area.value === one.proposed && !one.adjusted
+      for (const mark of area.ownerDocument.querySelectorAll<HTMLElement>(`[data-sugg-tag="${CSS.escape(one.id)}"] .cm-sugg-adj`)) {
+        mark.hidden = area.value === one.proposed && !one.adjusted
+      }
+      const now = boxes.get(span) ?? one
+      for (const tag of area.ownerDocument.querySelectorAll(`[data-sugg-key="${CSS.escape(one.key)}"]`)) paintMine(tag, hasMine(on, now))
     })
+    area.addEventListener('focus', () => on.edit?.(one.id))
     span.append(area)
     const grow = () => {
       area.style.height = 'auto'
@@ -270,7 +337,7 @@ class ProposedWidget extends WidgetType {
     queueMicrotask(() => {
       if (!area.isConnected) return
       grow()
-      if (one.editing) area.focus()
+      if (one.editing) enter(one.id, area)
     })
     return span
   }
@@ -283,6 +350,8 @@ export class TagWidget extends WidgetType {
   constructor(
     readonly one: InlineSuggestion,
     readonly on: Suggesting,
+    /** The one at the start of a passage too long for its end to be in sight: the buttons and nothing else. */
+    readonly start = false,
   ) {
     super()
   }
@@ -290,6 +359,7 @@ export class TagWidget extends WidgetType {
     const a = this.one
     const b = other.one
     return (
+      this.start === other.start && a.place === b.place && a.mine === b.mine && a.key === b.key &&
       a.id === b.id && a.after === b.after && a.current === b.current && a.armed === b.armed && a.why === b.why &&
       a.revisions === b.revisions && a.count === b.count && a.editing === b.editing && a.held === b.held &&
       a.adjusted === b.adjusted && a.kind === b.kind && a.found === b.found && a.versions === b.versions && a.version === b.version
@@ -302,18 +372,24 @@ export class TagWidget extends WidgetType {
     const here = this.one
     if (!field || dom.getAttribute('data-sugg-tag') !== here.id) return false
     if (dom.classList.contains('cm-sugg-armed') !== here.armed || dom.classList.contains('cm-sugg-current') !== here.current) return false
-    const anew = dom.getAttribute('data-sugg-state') !== `${here.after}|${here.held ?? ''}|${here.adjusted}|${here.count}|${here.revisions}|${here.kind}|${here.editing}`
+    const anew = dom.getAttribute('data-sugg-state') !== this.state()
     if (anew) return false
     if (document.activeElement !== field && field.value !== here.why) field.value = here.why
     return true
   }
+  private state(): string {
+    const { one } = this
+    return `${one.after}|${one.held ?? ''}|${one.adjusted}|${one.count}|${one.place ?? ''}|${one.revisions}|${one.kind}|${one.editing}|${one.mine ?? ''}|${one.key}|${this.start}`
+  }
   toDOM(): HTMLElement {
-    const { one, on } = this
+    const { one, on, start } = this
+    const openKey = start ? `${one.id}\0start` : one.id
     const tag = document.createElement('span')
     tag.className = `cm-sugg-tag${one.current ? ' cm-sugg-current' : ''}${one.armed ? ' cm-sugg-armed' : ''}`
     tag.setAttribute('data-sugg-tag', one.id)
+    tag.setAttribute('data-sugg-key', one.key)
     tag.setAttribute('data-sugg-kind', one.kind)
-    tag.setAttribute('data-sugg-state', `${one.after}|${one.held ?? ''}|${one.adjusted}|${one.count}|${one.revisions}|${one.kind}|${one.editing}`)
+    tag.setAttribute('data-sugg-state', this.state())
     /* The words on the toggle say what pressing it shows. For a suggestion
        the new reading is the one in place; for a change already in the file
        the new reading is what the file holds, and the old one is the baseline. */
@@ -348,8 +424,9 @@ export class TagWidget extends WidgetType {
        carry the meaning; the colour only agrees with them. */
     const about = (one.why.trim().split(/\s+/).slice(0, 6).join(' ') || 'change').slice(0, 60)
     const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+    const mineNow = hasMine(on, one)
     const hint = (decision: 'accept' | 'reject') => {
-      if (one.editing) {
+      if (one.editing || one.mine) {
         if (decision !== 'accept') return null
         return mac ? { label: '\u2318\u23CE', name: 'Cmd+Enter', aria: 'Meta+Enter' } : { label: 'Ctrl+\u23CE', name: 'Ctrl+Enter', aria: 'Control+Enter' }
       }
@@ -371,7 +448,7 @@ export class TagWidget extends WidgetType {
     const field = document.createElement('input')
     const decline = () => {
       const reason = field.value.trim().slice(0, DECLINE_REASON_MAX)
-      open.delete(one.id)
+      open.delete(openKey)
       on.answer(one.key, 'reject', undefined, reason || undefined)
     }
     const showWhy = (yes: boolean) => {
@@ -379,9 +456,9 @@ export class TagWidget extends WidgetType {
       declineForm.hidden = !yes
       declineButton?.setAttribute('aria-expanded', String(yes))
       if (yes) {
-        if (!open.has(one.id)) open.set(one.id, field.value)
+        if (!open.has(openKey)) open.set(openKey, field.value)
         queueMicrotask(() => field.isConnected && field.focus())
-      } else open.delete(one.id)
+      } else open.delete(openKey)
     }
     let deleting = false
     const answer = (decision: 'accept' | 'reject', cls: string, icon: string, word: string) => {
@@ -394,7 +471,9 @@ export class TagWidget extends WidgetType {
       glyph.setAttribute('aria-hidden', 'true')
       glyph.className = 'cm-sugg-glyph'
       glyph.textContent = icon
-      const label = document.createTextNode(word)
+      const label = document.createElement('span')
+      label.setAttribute('data-sugg-word', '')
+      label.textContent = word
       button.append(glyph, label)
       if (decision === 'accept' && one.held) {
         button.disabled = true
@@ -402,7 +481,7 @@ export class TagWidget extends WidgetType {
       }
       /* The key, only where it would work: armed (Enter / Escape), or editing
          (Cmd/Ctrl+Enter accepts the edit; Escape there is not Cancel change). */
-      const cap = button.disabled ? null : hint(decision)
+      const cap = button.disabled || (decision === 'accept' && one.mine) ? null : hint(decision)
       if (cap) {
         const kbd = document.createElement('kbd')
         kbd.className = 'cm-sugg-key'
@@ -416,8 +495,9 @@ export class TagWidget extends WidgetType {
       }
       if (decision === 'reject' && asksWhy) {
         declineButton = button
-        button.setAttribute('aria-expanded', String(open.has(one.id)))
+        button.setAttribute('aria-expanded', String(open.has(openKey)))
       }
+      if (one.count > 1) button.title = `${button.title || word} \u2014 all ${one.count} places together`
       button.addEventListener('mousedown', (event) => event.preventDefault())
       button.addEventListener('click', () => {
         /* A new file is deleted by Cancel, and only on a second, explicit press. */
@@ -440,21 +520,50 @@ export class TagWidget extends WidgetType {
           decline()
           return
         }
-        on.answer(one.key, decision)
+        /* With words of the author's own beside it, this one says whose it takes: the agent's. */
+        if (decision === 'accept' && asksWhy && hasMine(on, one)) on.answer(one.key, decision, undefined, undefined, true)
+        else on.answer(one.key, decision)
       })
       controls.append(button)
     }
     answer('accept', 'cm-sugg-accept', '\u2713', 'Accept change')
+    /* Beside Accept and never in its place (#90): what the author typed, taken only by the button that says so. */
+    if (asksWhy && !one.held) {
+      const own = document.createElement('button')
+      own.type = 'button'
+      own.className = 'cm-sugg-toggle cm-sugg-answer cm-sugg-accept'
+      own.setAttribute('data-sugg-mine', '')
+      own.setAttribute('aria-label', `Accept my version: ${about}`)
+      own.title = 'Accept the text as you edited it'
+      const glyph = document.createElement('span')
+      glyph.setAttribute('aria-hidden', 'true')
+      glyph.className = 'cm-sugg-glyph'
+      glyph.textContent = '\u270E'
+      own.append(glyph, 'Accept my version')
+      const cap = hint('accept')
+      if (cap) {
+        const kbd = document.createElement('kbd')
+        kbd.className = 'cm-sugg-key'
+        kbd.setAttribute('aria-hidden', 'true')
+        kbd.textContent = cap.label
+        own.append(kbd)
+        own.title = `Accept my version \u2014 ${cap.name}`
+        own.setAttribute('aria-keyshortcuts', cap.aria)
+      }
+      own.addEventListener('mousedown', (event) => event.preventDefault())
+      own.addEventListener('click', () => on.answer(one.key, 'accept'))
+      controls.append(own)
+    }
     if (asksWhy) {
       const form = document.createElement('span')
       form.className = 'cm-sugg-decline'
       form.setAttribute('data-sugg-decline', one.id)
-      form.hidden = !open.has(one.id)
+      form.hidden = !open.has(openKey)
       field.type = 'text'
       field.className = 'cm-sugg-why cm-sugg-decline-why'
       field.placeholder = 'Why? (optional) \u2014 Enter declines'
       field.maxLength = DECLINE_REASON_MAX
-      field.value = open.get(one.id) ?? ''
+      field.value = open.get(openKey) ?? ''
       field.setAttribute('aria-label', 'Why decline this change? (optional; Enter declines)')
       field.setAttribute('data-sugg-decline-why', one.id)
       const submit = document.createElement('button')
@@ -477,7 +586,7 @@ export class TagWidget extends WidgetType {
         declineButton?.focus()
       })
       field.addEventListener('input', () => {
-        open.set(one.id, field.value)
+        open.set(openKey, field.value)
         said()
       })
       field.addEventListener('mousedown', (event) => event.stopPropagation())
@@ -512,7 +621,33 @@ export class TagWidget extends WidgetType {
     if (one.held) {
       note('cm-sugg-held', one.held === 'ambiguous' ? 'the text now appears more than once' : 'the text changed since this was suggested')
     }
-    if (one.count > 1) note('cm-sugg-group', `${one.count} changes`)
+    /* A group is answered as one and read in several places: which one this is, and the way to the others. */
+    if (one.count > 1) {
+      const places = document.createElement('span')
+      places.className = 'cm-sugg-places'
+      const says = document.createElement('span')
+      says.className = 'cm-sugg-note cm-sugg-group'
+      says.textContent = `${one.count} changes \u00b7 place ${one.place ?? 1} of ${one.count}`
+      places.append(says)
+      tag.append(places)
+      for (const [by, word, glyph] of [[-1, 'prev', '\u2039'], [1, 'next', '\u203a']] as const) {
+        const to = document.createElement('button')
+        to.type = 'button'
+        to.className = 'cm-sugg-toggle cm-sugg-place'
+        to.setAttribute('data-sugg-place', word)
+        to.textContent = glyph
+        to.title = by === 1 ? 'Next place of this change' : 'Previous place of this change'
+        to.setAttribute('aria-label', to.title)
+        to.addEventListener('mousedown', (event) => event.preventDefault())
+        to.addEventListener('click', () => on.place?.(one.id, by))
+        places.append(to)
+      }
+    }
+    if (start) {
+      paintMine(tag, mineNow)
+      if (declineForm) tag.append(declineForm)
+      return tag
+    }
     if ((one.versions ?? 0) > 1) note('cm-sugg-group', `${one.versions} versions of these words`)
     if (one.revisions) note('cm-sugg-revised', one.revisions > 1 ? `revised ${one.revisions}\u00d7` : 'revised')
     const drafted = on.drafts.get(one.id)
@@ -563,6 +698,7 @@ export class TagWidget extends WidgetType {
     }
     /* Under everything else on the tag: a line of its own. */
     if (declineForm) tag.append(declineForm)
+    paintMine(tag, mineNow)
     return tag
   }
   ignoreEvent(): boolean {
@@ -570,9 +706,17 @@ export class TagWidget extends WidgetType {
   }
 }
 
-function buildSuggestions(doc: { length: number }, on: Suggesting): DecorationSet {
+/** A passage this long (characters, or lines) may run past what is in sight: its buttons stand at both ends. */
+const LONG_CHARS = 600
+const LONG_LINES = 10
+
+function buildSuggestions(doc: { length: number; lineAt(pos: number): { number: number } }, on: Suggesting): DecorationSet {
   const ranges = []
   let taken = 0
+  /* What is replaced by another reading: a tag standing inside one is not drawn at all, so it stands after it. */
+  const replaced: { from: number; to: number }[] = []
+  const tags: { one: InlineSuggestion; from: number; to: number }[] = []
+  if (on.list.some((one) => one.id === entered && !one.editing)) entered = null
   const sorted = [...on.list].sort((a, b) => a.from - b.from || a.to - b.to)
   for (const one of sorted) {
     const from = Math.max(0, Math.min(one.from, doc.length))
@@ -585,6 +729,7 @@ function buildSuggestions(doc: { length: number }, on: Suggesting): DecorationSe
     if (replaces) {
       ranges.push(Decoration.replace({ widget: new ProposedWidget(one, on) }).range(from, to))
       taken = to
+      replaced.push({ from, to })
     } else if (one.after && !one.held && to === from && one.replacement) {
       ranges.push(Decoration.widget({ widget: new ProposedWidget(one, on), side: 1 }).range(from))
     } else if (to > from) {
@@ -592,7 +737,16 @@ function buildSuggestions(doc: { length: number }, on: Suggesting): DecorationSe
         Decoration.mark({ class: `cm-sugg${one.kind === 'disk' ? ' cm-sugg-new' : ''}${one.current ? ' cm-sugg-current' : ''}${one.held ? ' cm-sugg-stale' : ''}`, attributes: { 'data-sugg': one.id } }).range(from, to),
       )
     }
-    if (one.tag) ranges.push(Decoration.widget({ widget: new TagWidget(one, on), side: 1 }).range(to))
+    if (one.tag) tags.push({ one, from, to })
+  }
+  const clear = (at: number, own: number, edge: 'from' | 'to') => {
+    const under = replaced.find((r) => r.from < at && at < r.to)
+    return under && under[edge] !== own ? under[edge] : at
+  }
+  for (const { one, from, to } of tags) {
+    ranges.push(Decoration.widget({ widget: new TagWidget(one, on), side: 1 }).range(clear(to, to, 'to')))
+    const long = !replaced.some((r) => r.from === from && r.to === to) && (to - from > LONG_CHARS || doc.lineAt(to).number - doc.lineAt(from).number >= LONG_LINES)
+    if (long) ranges.push(Decoration.widget({ widget: new TagWidget(one, on, true), side: -1 }).range(clear(from, from, 'from')))
   }
   return Decoration.set(ranges, true)
 }
@@ -701,7 +855,7 @@ function holdPlace(view: EditorView, offset: number, margin: number | 'center', 
   requestAnimationFrame(step)
 }
 
-export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScrolled, mark, problems, theme, suggestions, drafts, onToggleSuggestion, onAnswerSuggestion, onWhy, onVersion, onPickSuggestion, onArmedKey, onDisarm, onStopEditing, embedded, landed, memory }: EditorProps) {
+export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScrolled, mark, problems, theme, suggestions, drafts, onToggleSuggestion, onAnswerSuggestion, onWhy, onVersion, onPickSuggestion, onPlace, onEditSuggestion, onArmedKey, onDisarm, onStopEditing, embedded, landed, memory }: EditorProps) {
   const ref = useRef<ReactCodeMirrorRef>(null)
   const scrolled = useRef(onScrolled)
   scrolled.current = onScrolled
@@ -711,6 +865,10 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
   save.current = onSave
   const pick = useRef(onPickSuggestion)
   pick.current = onPickSuggestion
+  const placing = useRef(onPlace)
+  placing.current = onPlace
+  const edited = useRef(onEditSuggestion)
+  edited.current = onEditSuggestion
   const toggled = useRef(onToggleSuggestion)
   toggled.current = onToggleSuggestion
   const answered = useRef(onAnswerSuggestion)
@@ -896,7 +1054,9 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
     list,
     drafts: draftsNow,
     toggle: (key) => toggled.current?.(key),
-    answer: (key, decision, confirm, reason) => answered.current?.(key, decision, confirm, reason),
+    answer: (key, decision, confirm, reason, asFiled) => answered.current?.(key, decision, confirm, reason, asFiled),
+    place: (id, by) => placing.current?.(id, by),
+    edit: (id) => edited.current?.(id),
     draft: () => {},
     why: (id, text) => whyNow.current?.(id, text),
     version: (key) => versionNow.current?.(key),

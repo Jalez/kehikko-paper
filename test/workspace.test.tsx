@@ -677,13 +677,13 @@ describe('a suggested change', () => {
     expect(posted('/api/proposal')[1]!.body).toMatchObject({ id: 'p1', decision: 'reject' })
   })
 
-  test('a group’s tag answers the group once, by its first passage', async () => {
+  test('a group has a tag at every place, and any of them answers the group once', async () => {
     proposals = [{ ...suggestion(), group: 'mv' }, { ...second(), group: 'mv' }] as typeof proposals
     await open()
     await waiting(2)
     const tagged = lastEditor!.suggestions!.filter((one) => one.tag)
-    expect(tagged).toHaveLength(1)
-    expect(tagged[0]!.count).toBe(2)
+    expect(tagged).toHaveLength(2)
+    expect(tagged.map((one) => [one.count, one.place])).toEqual([[2, 1], [2, 2]])
     act(() => lastEditor!.onAnswerSuggestion!(tagged[0]!.key, 'accept'))
     await waitFor(() => expect(posted('/api/proposal')).toHaveLength(1))
     expect(posted('/api/proposal')[0]!.body).toMatchObject({ id: tagged[0]!.id, decision: 'accept' })
@@ -1361,6 +1361,21 @@ describe('Enter and Escape on a suggestion the person pressed on', () => {
     await waitFor(() => expect(lastEditor!.suggestions!.every((s) => s.armed)).toBe(true))
     expect(key('accept')).toBe(true)
     await waitFor(() => expect(posted('/api/proposal')).toHaveLength(1))
+  })
+
+  test('Escape in the source while editing leaves the edit, though the suggestion was pressed on: it is not declined', async () => {
+    proposals = [first()]
+    await open()
+    await waiting(1)
+    act(() => lastEditor!.onPickSuggestion!('p1'))
+    act(() => lastEditor!.onSelect(inside('p1')))
+    await waitFor(() => expect(one('p1').armed).toBe(true))
+    press('sg-edit')
+    await waitFor(() => expect(one('p1').editing).toBe(true))
+    expect(key('reject')).toBe(true)
+    await waitFor(() => expect(one('p1').editing).toBe(false))
+    await new Promise((done) => setTimeout(done, 20))
+    expect(posted('/api/proposal')).toHaveLength(0)
   })
 
   test('Escape in the edit box stops editing and rejects nothing', async () => {

@@ -64,10 +64,48 @@ export function step(stops: readonly Stop[], from: string | null, by: 1 | -1): S
   return stops[(at + by + stops.length) % stops.length]!
 }
 
-/** "2 of 5", or null when `current` is not one of them. */
-export function position(stops: readonly Stop[], current: string | null): string | null {
+/** One place a person is taken to: a suggestion, or one member of a group. */
+export interface Place {
+  stop: Stop
+  member: Proposal
+  /** Which of its stop's places it is, from 1, and how many there are. */
+  n: number
+  of: number
+}
+
+/**
+ * Every place, in the order they are walked. A group is one decision and may be
+ * in several places far apart: each is gone to, since a person looking at the
+ * second has to be able to get to it, and to answer from it. Versions of one
+ * passage are one place.
+ */
+export function placesOf(stops: readonly Stop[]): Place[] {
+  return stops.flatMap((stop) => {
+    const members = stop.versions ? [stop.lead] : stop.members
+    return members.map((member, i) => ({ stop, member, n: i + 1, of: members.length }))
+  })
+}
+
+/** The place one step from the suggestion `from` (null = before the first), wrapping. Null when there are none. */
+export function stepPlace(stops: readonly Stop[], from: string | null, by: 1 | -1): Place | null {
+  const places = placesOf(stops)
+  if (!places.length) return null
+  const at = from === null ? -1 : places.findIndex((one) => one.member.id === from || (one.stop.versions && one.stop.ids.includes(from)))
+  if (at < 0) return by === 1 ? places[0]! : places[places.length - 1]!
+  return places[(at + by + places.length) % places.length]!
+}
+
+/**
+ * "2 of 5", or null when `current` is not one of them. For a group, which of its
+ * places `id` is: "1 of 6 places", or "2 of 5 · place 1 of 6" among others.
+ */
+export function position(stops: readonly Stop[], current: string | null, id: string | null = null): string | null {
   const at = current === null ? -1 : stops.findIndex((s) => s.key === current)
-  return at < 0 ? null : `${at + 1} of ${stops.length}`
+  if (at < 0) return null
+  const stop = stops[at]!
+  const n = stop.versions ? -1 : stop.members.findIndex((m) => m.id === id)
+  if (n < 0 || stop.members.length < 2) return `${at + 1} of ${stops.length}`
+  return stops.length === 1 ? `${n + 1} of ${stop.members.length} places` : `${at + 1} of ${stops.length} · place ${n + 1} of ${stop.members.length}`
 }
 
 /**
