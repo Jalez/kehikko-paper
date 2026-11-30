@@ -6,7 +6,6 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { compile } from '../compile/build.ts'
 import { checksOn } from '../compile/check.ts'
 import { TICKET, answerAt } from '../doors.ts'
 import type { Proposal } from '../latex/propose.ts'
@@ -446,6 +445,20 @@ describe('an answer is the same one as in the source', () => {
     await waitFor(() => expect(view().state.doc.toString()).toBe(disk()))
   })
 
+  test('one it leaves out of date is kept, listed with why, and said on the line', async () => {
+    const taken = propose('claim is made', 'claims are made', { agent: 'a' })
+    const beside = propose('Another claim', 'One more claim', { agent: 'b' })
+    await open(2)
+    click(accept(taken.id))
+    await waitFor(() => expect(disk()).toContain('Another claims are made here.'))
+    await waitFor(() => expect(rows()).toEqual([beside.id]))
+    await waitFor(() => expect($('[data-change-stale]', row(beside.id))?.textContent).toContain('was changed since'))
+    expect(accept(beside.id).disabled).toBe(true)
+    await wait(60)
+    expect(said()).toContain('One other suggestion')
+    expect(said()).toContain('is out of date')
+  })
+
   test('cancelling a change in the files puts the old text back as one step of undo, and answers nothing else', async () => {
     list()
     write(SOURCE.replace('Another claim', 'Another strong claim'))
@@ -489,7 +502,6 @@ describe('an answer is the same one as in the source', () => {
       project = at.project
       address(at.project, at.epic)
       checksOn({ settle: 5 })
-      compile
       const bad = propose('\\section{Design of the study}', '\\section{Design of the')
       const fine = propose('said plainly', 'said clearly', { agent: 'b' })
       await until(() => list().every((p) => p.check && p.check.state !== 'checking' && p.check.state !== 'later'))
