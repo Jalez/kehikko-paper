@@ -127,6 +127,23 @@ export interface Proposal {
   kind?: 'staged' | 'disk' | 'new' | 'deleted'
   /** Whether the author wrote the reason (or the new text) rather than the filer. */
   adjusted?: boolean
+  /** Whether the paper compiles with this change (its group) in it. Set when read (`doors.ts`), never stored, and no part of its words. */
+  check?: Check
+}
+
+/** What became of compiling the paper, in a scratch copy, with a change in it: `compile/check.ts`. */
+export interface Check {
+  /**
+   *  - `ok`: it compiles; `fixes`: it does, and without the change it does not;
+   *  - `breaks`: it compiles now, and would not with the change;
+   *  - `already`: it does not compile with the change, and the change is not known to be why;
+   *  - `checking`, `later`: not known yet; `none`: not checked, and not going to be as things are.
+   */
+  state: 'ok' | 'fixes' | 'breaks' | 'already' | 'checking' | 'later' | 'none'
+  /** In words, the first error among them. Text: part of it is the engine's, about words nobody has accepted. */
+  says: string
+  /** The first error as the engine said it, with where it is, when that is what `says` names. */
+  first?: string
 }
 
 /**

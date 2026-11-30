@@ -178,6 +178,10 @@ export interface InlineSuggestion {
   version?: number
   /** The author changed the reason or the new text. */
   adjusted: boolean
+  /** Whether the paper compiles with it, in words (`Check`). Absent when nothing is said of it. */
+  check?: { state: string; says: string }
+  /** Accept was pressed once on one the paper would not compile with: the next press accepts it anyway. */
+  anyway?: boolean
 }
 
 type Suggesting = {
@@ -222,13 +226,35 @@ function hasMine(on: Suggesting, one: InlineSuggestion): boolean {
 function paintMine(tag: Element, mine: boolean): void {
   const own = tag.querySelector<HTMLElement>('[data-sugg-mine]')
   const accept = tag.querySelector<HTMLElement>('[data-sugg-answer="accept"]')
-  if (!own || !accept) return
-  own.hidden = !mine
+  if (!accept) return
+  if (own) own.hidden = !mine
+  const breaks = tag.getAttribute('data-sugg-check') === 'breaks'
+  const anyway = breaks && tag.hasAttribute('data-sugg-anyway')
+  /* What pressing it does, whole: the first press on one that stops the paper compiling accepts nothing. */
+  const plain = own && mine ? 'Accept as suggested' : 'Accept change'
+  const says = anyway ? 'Accept anyway' : breaks ? `${plain} (would not compile)` : plain
   const word = accept.querySelector('[data-sugg-word]')
-  if (word) word.textContent = mine ? 'Accept as suggested' : 'Accept change'
-  accept.setAttribute('aria-label', (accept.getAttribute('aria-label') ?? '').replace(/^[^:]*/, mine ? 'Accept as suggested' : 'Accept change'))
+  if (word) word.textContent = says
+  const about = accept.getAttribute('data-sugg-about') ?? ''
+  accept.setAttribute('aria-label', `${says}: ${about}`)
+  if (!(accept as HTMLButtonElement).disabled) {
+    const held = accept.getAttribute('data-sugg-title') ?? ''
+    const note = tag.querySelector('[data-sugg-compiles]')?.textContent ?? ''
+    accept.title = breaks ? `${note}${anyway ? '' : ' Pressing this asks once more.'}${held ? ` — ${held}` : ''}` : held
+  }
   const key = accept.querySelector<HTMLElement>('kbd')
-  if (key) key.hidden = mine
+  if (key) key.hidden = own !== null && mine
+}
+
+/** Beside the buttons: whether the paper compiles with this. Painted on a tag as it stands, since it arrives while somebody may be writing in it. */
+function paintCheck(tag: Element, one: InlineSuggestion): void {
+  if (one.check) tag.setAttribute('data-sugg-check', one.check.state)
+  else tag.removeAttribute('data-sugg-check')
+  tag.toggleAttribute('data-sugg-anyway', one.anyway === true)
+  const note = tag.querySelector<HTMLElement>('[data-sugg-compiles]')
+  if (!note) return
+  note.hidden = !one.check
+  note.textContent = one.check ? `${one.anyway ? 'Not accepted yet. ' : ''}${one.check.says}` : ''
 }
 
 /** The suggested words an author's draft was begun on, by suggestion id: what is suggested may be other words by now. */
@@ -364,6 +390,9 @@ class ProposedWidget extends WidgetType {
   }
 }
 
+/** The tag whose Accept had the focus when it was about to be drawn anew. */
+let refocus: string | null = null
+
 export class TagWidget extends WidgetType {
   constructor(
     readonly one: InlineSuggestion,
@@ -378,6 +407,7 @@ export class TagWidget extends WidgetType {
     const b = other.one
     return (
       this.start === other.start && a.place === b.place && a.mine === b.mine && a.key === b.key &&
+      a.check?.state === b.check?.state && a.check?.says === b.check?.says && a.anyway === b.anyway &&
       a.id === b.id && a.after === b.after && a.current === b.current && a.armed === b.armed && a.why === b.why &&
       a.revisions === b.revisions && a.count === b.count && a.editing === b.editing && a.held === b.held &&
       a.adjusted === b.adjusted && a.kind === b.kind && a.found === b.found && a.versions === b.versions && a.version === b.version
@@ -386,6 +416,19 @@ export class TagWidget extends WidgetType {
   /* A tag whose reason changed is patched, not rebuilt: a field the person is
      typing in must not be replaced under their hands by their own save. */
   updateDOM(dom: HTMLElement): boolean {
+    const kept = this.patched(dom)
+    /* Drawn anew under a key press on Accept (which asks for a second one): the new button has the focus. */
+    const at = document.activeElement
+    refocus = !kept && at instanceof HTMLElement && at.matches('[data-sugg-answer="accept"]') && dom.contains(at) ? `${this.one.id}|${this.start}` : null
+    return kept
+  }
+  private patched(dom: HTMLElement): boolean {
+    /* Only whether it compiles is news: said on the tag as it stands, whatever is open in it. */
+    if (dom.getAttribute('data-sugg-rest') === this.rest()) {
+      paintCheck(dom, this.one)
+      paintMine(dom, hasMine(this.on, this.one))
+      return true
+    }
     const field = dom.querySelector<HTMLInputElement>('input.cm-sugg-why-edit')
     const here = this.one
     if (!field || dom.getAttribute('data-sugg-tag') !== here.id) return false
@@ -393,7 +436,14 @@ export class TagWidget extends WidgetType {
     const anew = dom.getAttribute('data-sugg-state') !== this.state()
     if (anew) return false
     if (document.activeElement !== field && field.value !== here.why) field.value = here.why
+    paintCheck(dom, here)
+    paintMine(dom, hasMine(this.on, here))
     return true
+  }
+  /** Everything a tag is drawn from but whether it compiles. */
+  private rest(): string {
+    const { check: _check, anyway: _anyway, from: _from, to: _to, ...rest } = this.one
+    return JSON.stringify([this.start, rest])
   }
   private state(): string {
     const { one } = this
@@ -401,6 +451,8 @@ export class TagWidget extends WidgetType {
   }
   toDOM(): HTMLElement {
     const { one, on, start } = this
+    const again = refocus === `${one.id}|${start}`
+    refocus = null
     const openKey = start ? `${one.id}\0start` : one.id
     const tag = document.createElement('span')
     tag.className = `cm-sugg-tag${one.current ? ' cm-sugg-current' : ''}${one.armed ? ' cm-sugg-armed' : ''}`
@@ -408,6 +460,7 @@ export class TagWidget extends WidgetType {
     tag.setAttribute('data-sugg-key', one.key)
     tag.setAttribute('data-sugg-kind', one.kind)
     tag.setAttribute('data-sugg-state', this.state())
+    tag.setAttribute('data-sugg-rest', this.rest())
     /* The words on the toggle say what pressing it shows. For a suggestion
        the new reading is the one in place; for a change already in the file
        the new reading is what the file holds, and the old one is the baseline. */
@@ -485,6 +538,7 @@ export class TagWidget extends WidgetType {
       button.className = `cm-sugg-toggle cm-sugg-answer ${cls}`
       button.setAttribute('data-sugg-answer', decision)
       button.setAttribute('aria-label', `${word}: ${about}`)
+      button.setAttribute('data-sugg-about', about)
       const glyph = document.createElement('span')
       glyph.setAttribute('aria-hidden', 'true')
       glyph.className = 'cm-sugg-glyph'
@@ -516,6 +570,7 @@ export class TagWidget extends WidgetType {
         button.setAttribute('aria-expanded', String(open.has(openKey)))
       }
       if (one.count > 1) button.title = `${button.title || word} \u2014 all ${one.count} places together`
+      button.setAttribute('data-sugg-title', button.title)
       button.addEventListener('mousedown', (event) => event.preventDefault())
       button.addEventListener('click', () => {
         /* A new file is deleted by Cancel, and only on a second, explicit press. */
@@ -624,6 +679,11 @@ export class TagWidget extends WidgetType {
     }
     answer('reject', 'cm-sugg-cancel', '\u2715', asksWhy ? 'Decline' : 'Cancel change')
     if (declineForm && !declineForm.hidden) queueMicrotask(() => field.isConnected && document.activeElement !== field && field.focus())
+    const compiles = document.createElement('span')
+    compiles.className = 'cm-sugg-note cm-sugg-compiles'
+    compiles.setAttribute('data-sugg-compiles', '')
+    tag.append(compiles)
+    paintCheck(tag, one)
     const note = (cls: string, text: string, hidden = false) => {
       const el = document.createElement('span')
       el.className = `cm-sugg-note ${cls}`
@@ -717,6 +777,7 @@ export class TagWidget extends WidgetType {
     /* Under everything else on the tag: a line of its own. */
     if (declineForm) tag.append(declineForm)
     paintMine(tag, mineNow)
+    if (again) queueMicrotask(() => tag.isConnected && tag.querySelector<HTMLElement>('[data-sugg-answer="accept"]')?.focus())
     return tag
   }
   ignoreEvent(): boolean {

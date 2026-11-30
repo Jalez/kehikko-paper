@@ -32,6 +32,7 @@ import { keyOf, received } from './pointed.ts'
 import { LOOK_AGAIN, relatedTo, seenOf, wordsOf } from '../latex/seen.ts'
 import { placement, position as positionOf, stepPlace, stopKeyOf, stopsOf, type Place } from './suggestions.ts'
 import type { InlineSuggestion } from './editor/source-editor.tsx'
+import { BrokeNotice } from './broke.tsx'
 import { anchorWas, forgetAnchor, keptPlace, pdfWas, placeWas, rememberAnchor, rememberPdf, rememberPlace, rememberSaid, rememberSpot, saidWas, spotWas } from './remembered.ts'
 import { useBuild } from './use-build.ts'
 import { useChapters } from './use-chapters.ts'
@@ -1381,6 +1382,8 @@ export function Workspace({
   const seen = useRef<Set<string>>(new Set())
   const applying = useRef(false)
   const wasAuto = useRef(false)
+  /** The words a suggestion came with, for those still waiting to be taken. */
+  const arrivedAs = useRef(new Map<string, string>())
   useLayoutEffect(() => {
     if (auto && !wasAuto.current) seen.current = new Set(proposals.map((p) => p.id))
     wasAuto.current = auto
@@ -1389,22 +1392,37 @@ export function Workspace({
   useEffect(() => {
     if (!auto) {
       seen.current = new Set()
+      arrivedAs.current.clear()
       return
     }
     if (applying.current) return
     /* Nor is one that would take with it what was left for a person: a newcomer to a group, or over the
        words of something, that was already waiting. It waits with them. */
     const leftFor = (p: Proposal) => relatedTo(proposals, p.id).some((one) => seen.current.has(one.id))
-    const fresh = proposals.filter((p) => (p.kind ?? 'staged') === 'staged' && !p.held && !seen.current.has(p.id) && !leftFor(p))
     for (const p of proposals) if (!seen.current.has(p.id) && leftFor(p)) seen.current.add(p.id)
+    const arriving = proposals.filter((p) => (p.kind ?? 'staged') === 'staged' && !p.held && !seen.current.has(p.id))
+    for (const p of arriving) {
+      const words = wordsOf(p)
+      const had = arrivedAs.current.get(p.id)
+      if (had === undefined) arrivedAs.current.set(p.id, words)
+      /* Revised while it was being found out whether it compiles: left for the person. */
+      if (had !== undefined && had !== words) seen.current.add(p.id)
+      /* The paper compiles now and would not with it: the person's to take (#90). With its group. */
+      if (p.check?.state === 'breaks') for (const one of relatedTo(proposals, p.id)) seen.current.add(one.id)
+    }
+    /* Until it is known whether the paper compiles with it, it waits. */
+    const fresh = arriving.filter((p) => !seen.current.has(p.id) && p.check?.state !== 'checking' && p.check?.state !== 'later')
     if (!fresh.length) return
     applying.current = true
     void (async () => {
       try {
         for (const one of fresh) {
           seen.current.add(one.id)
-          /* The words as they arrived. One revised before it could be taken is left for the person. */
+          /* The words as they arrived. One revised before it could be taken is left for the person. And one the
+             paper does not compile with is refused there, and waits too. */
           await answerOne(one.id, 'accept', { seen: () => seenOf(proposals, one.id) })
+          /* What was found out about the others was with the text before this one. */
+          if (one.check && one.check.state !== 'none') break
         }
       } finally {
         applying.current = false
@@ -1474,6 +1492,11 @@ export function Workspace({
      save — is shown too: where it changed, marked, and on the PDF once the
      compile that follows has caught up. */
   const landedChange = source.changed
+  /* A compile that failed may be the last accept's doing: the server knows, and is asked (`broke`). */
+  const failedAt = build?.last && !build.last.ok ? build.last.at : null
+  useEffect(() => {
+    if (failedAt !== null) askAgain()
+  }, [failedAt, askAgain])
   /* Set by a press on Accept: what lands next was asked for, and the PDF may turn to it. */
   const accepted = useRef(false)
   useEffect(() => {
@@ -1626,6 +1649,13 @@ export function Workspace({
   useEffect(() => {
     setArmed(null)
   }, [file])
+  /* Accept was pressed once on a change the paper would not compile with: which (its words, and the author's where
+     they are the ones taken), and when it was last pressed. The next press accepts it anyway (#90). */
+  const [anyway, setAnyway] = useState<{ key: string; what: string } | null>(null)
+  const anywayAt = useRef(0)
+  useEffect(() => {
+    if (anyway !== null && !stops.some((one) => one.key === anyway.key)) setAnyway(null)
+  }, [anyway, stops])
   const inlineCache = useRef(new Map<string, { key: string; list: InlineSuggestion[] }>())
   const inlineBy = useMemo(() => {
     const result = new Map<string, InlineSuggestion[]>()
@@ -1672,11 +1702,13 @@ export function Workspace({
         ...(p.held && p.held !== 'gone' ? { held: p.held } : {}),
         found: p.at,
         adjusted: p.adjusted === true,
+        ...(p.check ? { check: p.check } : {}),
+        ...(anyway?.key === key ? { anyway: true } : {}),
       })
       }
       return out
     }
-  }, [placedBy, stops, proposedKeys, editing, currentKey, armedKey])
+  }, [placedBy, stops, proposedKeys, editing, currentKey, armedKey, anyway?.key])
 
   const stopsNow = useRef(stops)
   stopsNow.current = stops
@@ -1704,6 +1736,8 @@ export function Workspace({
     (stop: { key: string; file: string; lead: Proposal; members?: readonly Proposal[] }, options: { arm?: boolean; smooth?: boolean; member?: Proposal } = {}) => {
       const member = options.member ?? stop.lead
       setNavigated({ key: stop.key, id: member.id })
+      /* Gone elsewhere: what was pressed once there is not half accepted. */
+      setAnyway((was) => (was?.key === stop.key ? was : null))
       leaveEditing()
       wandered()
       if (options.smooth && !(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) setSmooth((n) => n + 1)
@@ -1793,6 +1827,24 @@ export function Workspace({
         const typed = drafts.current.get(m.id)
         if (!asFiled && typed !== undefined && typed !== (m.asked?.replace ?? m.text)) replaces[m.id] = typed
       }
+      /* Compiled in a scratch copy, the paper would not compile with it: not on the first press. Which press is the
+         second is said by what it would write, so a revision in between is a first press again; and one that
+         follows at once is the same press (a double click, a key held down). */
+      const what = JSON.stringify([stop.key, stop.lead.id, stop.members.map(wordsOf), replaces])
+      const own = Object.keys(replaces).length > 0
+      const told = decision === 'accept' && anyway?.key === stop.key && anyway.what === what
+      if (decision === 'accept' && (told || (!own && stop.lead.check?.state === 'breaks'))) {
+        const soon = told && Date.now() - anywayAt.current < JUST_CHANGED_MS
+        anywayAt.current = Date.now()
+        if (!told || soon) {
+          if (!told) {
+            setAnyway({ key: stop.key, what })
+            setNavigated((was) => (was?.key === stop.key ? was : { key: stop.key, id: asked }))
+            setSaid(`Not accepted yet. ${stop.lead.check?.says ?? ''} Press Accept anyway to accept it.`)
+          }
+          return
+        }
+      }
       /* What is on the screen: the list as drawn; and, for a change that is in a file, the file's text
          in the editor. Accepting saves that text first, so a change the author has typed in reads
          otherwise after the save and is still what they had before them: as long as the file then
@@ -1836,7 +1888,8 @@ export function Workspace({
       if (left === null) {
         const done = await answerOne(asked, decision, {
           seen,
-          ...(decision === 'accept' && Object.keys(replaces).length ? { replaces } : {}),
+          ...(decision === 'accept' && own ? { replaces } : {}),
+          ...(told ? { anyway: true } : {}),
           ...(confirm ? { confirm } : {}),
           ...(decision === 'reject' && reason ? { reason } : {}),
         })
@@ -1845,10 +1898,17 @@ export function Workspace({
            are others now, they are shown. */
         if (!done.ok && (done.changed || done.left.some((p) => stop.ids.includes(p.id)))) {
           if (done.changed) lookAt(stop)
+          /* Found out since it was drawn. */
+          if (done.breaks !== null) {
+            anywayAt.current = Date.now()
+            setAnyway({ key: stop.key, what })
+            setSaid(`Not accepted yet. ${done.breaks} Press Accept anyway to accept it.`)
+          }
           return
         }
         left = done.left
       }
+      setAnyway((was) => (was?.key === stop.key ? null : was))
       for (const m of stop.members) drafts.current.delete(m.id)
       if (editingNow.current && stop.ids.includes(editingNow.current)) setEditing(null)
       const remain = stopsOf(left.filter((p) => p.held !== 'gone' && p.kind !== 'deleted'), listed)
@@ -1885,7 +1945,7 @@ export function Workspace({
          pointer started: it stays armed if it was, or if the press was on a tag. */
       visit(next, { smooth: true, arm: wasArmed || onKey !== undefined })
     },
-    [currentStop, currentId, answerOne, listed, visit, paper.epic, placedBy, source, wire, setSaid],
+    [currentStop, currentId, answerOne, listed, visit, paper.epic, placedBy, source, wire, setSaid, anyway],
   )
   const walk = useCallback(
     (by: 1 | -1) => {
@@ -1971,6 +2031,7 @@ export function Workspace({
     setArmed(null)
     setNavigated(null)
     setEditing(null)
+    setAnyway(null)
     setProposedKeys(new Set())
     drafts.current.clear()
   }, [paper.epic])
@@ -2050,11 +2111,25 @@ export function Workspace({
   const footed = wire.where === 'hosted' && wire.drawsFooter === true
 
   const chapterOf = chapters.settable(file) ? chapters.partOf(file) : undefined
+  /* Accept all: whether the paper compiles with all of them is one compile of its own. Until that is known, one that is known to stop it is said. */
+  const together = wire.facts.together
+  const allBreaks =
+    together?.state === 'breaks' ? 'all' : together?.state === 'ok' || together?.state === 'fixes' || together?.state === 'already' ? null : stops.some((one) => one.lead.check?.state === 'breaks') ? 'one' : null
   const items = headerOf({
     footed,
     tab,
     proposals: walkable.length,
-    suggest: { stops: stops.length, position: positionOf(stops, currentKey, currentId), editing: editing !== null, busy, noMore, heard: wire.proposalsHeard },
+    suggest: {
+      stops: stops.length,
+      position: positionOf(stops, currentKey, currentId),
+      editing: editing !== null,
+      busy,
+      noMore,
+      heard: wire.proposalsHeard,
+      breaks: currentStop?.lead.check?.state === 'breaks',
+      anyway: currentStop !== null && anyway?.key === currentStop.key,
+      allBreaks,
+    },
     jump: wire.facts.jump,
     baseline: wire.facts.readOnly ?? wire.facts.baseline?.says ?? null,
     stale: outOfDate.length,
@@ -2150,8 +2225,8 @@ export function Workspace({
 
   /* One item per paper and file for changes to review, one per paper for a
      failed compile; the whole list replaces the last (`activity.set`), so an
-     item that is no longer true is simply absent. Nothing is reported while
-     Auto accept takes the changes in. The client drops a list identical to the
+     item that is no longer true is simply absent. While Auto accept takes the
+     changes in, only what it leaves for the person is. The client drops a list identical to the
      last and sends nothing to a host that does not answer the method. */
   /* When each thing entered the state it is in: the host decides what has been seen from it. */
   const since = useRef(new Map<string, number>())
@@ -2171,9 +2246,10 @@ export function Workspace({
       const part = partsOfFile(parts, inProject(paper.epic, name), paper.epic, wire.projectPath)[0]
       return { epic: paper.epic, ...(part ? { parts: [part.id] } : {}) }
     }
-    if (!auto) {
+    {
       const per = new Map<string, number>()
-      for (const one of walkable) per.set(one.file, (per.get(one.file) ?? 0) + 1)
+      /* Under Auto accept nothing waits, but one that would stop the paper compiling: that is left for the person (#90). */
+      for (const one of walkable) if (!auto || one.check?.state === 'breaks') per.set(one.file, (per.get(one.file) ?? 0) + 1)
       for (const [name, n] of per) {
         items.push({
           id: `review:${paper.epic}:${name}`.slice(0, 128),
@@ -2219,6 +2295,10 @@ export function Workspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [paper.epic],
   )
+
+  /* Since when Accept all has said what it says about compiling. */
+  const allSince = useRef<{ said: string | null; at: number }>({ said: null, at: 0 })
+  if (allSince.current.said !== allBreaks) allSince.current = { said: allBreaks, at: Date.now() }
 
   const press: PressHandler = ({ item, value, place }) => {
     const nth = (prefix: string) => (typeof value === 'string' && value.startsWith(prefix) ? Number(value.slice(prefix.length)) : -1)
@@ -2289,8 +2369,11 @@ export function Workspace({
       void answerCurrent('reject')
     } else if (item === 'sg-all') {
       if (proposals.some((p) => justChanged(p.id))) return LOOK_AGAIN
+      /* What it says had not been on it for long enough to be read. */
+      if (allBreaks !== null && Date.now() - allSince.current.at < JUST_CHANGED_MS) return 'The paper would not compile with them: that was found out just now. Press it again to accept them anyway.'
       accepted.current = true
-      void acceptAll()
+      /* Said on the item, which the host arms before it runs; or known to compile together, whatever one of them does alone. */
+      void acceptAll(allBreaks !== null || together?.state === 'ok' || together?.state === 'fixes')
     } else if (item === 'sg-edit') {
       return editCurrent() ?? undefined
     } else if (item === 'parts-each') {
@@ -2394,6 +2477,15 @@ export function Workspace({
           </Button>
         </div>
       )}
+      <BrokeNotice
+        broke={wire.facts.broke}
+        onUndo={async (n) => {
+          /* What is typed is saved first: then the file has moved on and the server says so, rather than the editor holding words over another text. */
+          if (!(await source.flush())) return
+          accepted.current = true
+          await wire.review({ action: 'undo', n })
+        }}
+      />
       {source.failure && !source.conflict && !footed && (
         <p role="alert" className="shrink-0 border-b px-2 py-1 text-[0.72rem] text-(--gone)">
           {source.failure}

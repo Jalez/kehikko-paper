@@ -1307,6 +1307,14 @@ export function hashesOf(epic: string, project: string | null): Record<string, s
   return walk(root)?.hashes ?? null
 }
 
+/** The files of `main.tex`'s own document, in the order it reaches them, with the hashes `hashesOf` answers. Null when there is no paper. */
+export function shapeOf(epic: string, project: string | null): { files: string[]; hashes: Record<string, string> } | null {
+  if (!isEpic(epic)) return null
+  const root = paperRoot(epic, project)
+  const walked = root ? walk(root) : null
+  return walked ? { files: walked.files, hashes: walked.hashes } : null
+}
+
 /**
  * The bibliography a paper names, opened and parsed.
  *
@@ -1439,6 +1447,17 @@ export function readSource(epic: string, file: string, project: string | null): 
   if (!path) return null
   try {
     return readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** The same file's bytes, as they are on the disk. */
+export function sourceBytes(epic: string, file: string, project: string | null): Buffer | null {
+  const root = paperRoot(epic, project)
+  const path = root && Object.hasOwn(hashesOf(epic, project) ?? {}, file) ? confine(root, file) : null
+  try {
+    return path ? readFileSync(path) : null
   } catch {
     return null
   }
@@ -1653,6 +1672,13 @@ export function writeFile(epic: string, edit: { file: string; text: string; was:
   if (next.length > MAX_TEX_BYTES) return no('That is more than this program will write into one .tex file.')
   if (next.equals(file.bytes)) return { ok: true, bytes: next.length, hash: edit.was }
   return put(file.path, next)
+}
+
+/** The bytes of one file of the paper put back exactly, and only over the file it was taken to be (`was`): what cancelling an accepted change is. */
+export function restoreFile(epic: string, file: string, bytes: Buffer, was: string, project: string | null): Written {
+  const at = opened(epic, file, was, project)
+  if ('why' in at) return { ok: false, why: at.why, stale: at.stale }
+  return put(at.path, bytes)
 }
 
 /**

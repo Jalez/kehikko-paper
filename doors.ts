@@ -23,6 +23,7 @@ import {
 } from './review.ts'
 import { readChapters, republish, setChapters } from './chapters.ts'
 import { buildStatus, compile, compilePart, partStatus, readPdf, syncForward, syncReverse } from './compile/build.ts'
+import { checkOf, checksAreOn, checksFor, errorForAgent, textKey } from './compile/check.ts'
 import { installer } from './compile/install.ts'
 import type { PieceId } from './compile/toolchain.ts'
 import { MAX_EDIT_BYTES, bytesOf } from './latex/edit.ts'
@@ -31,9 +32,10 @@ import { changeSaid, lostBetween, type Lost } from './latex/kept.ts'
 import { propose, droppedBecause, refile } from './latex/propose.ts'
 import { LOOK_AGAIN, allSeen, relatedTo } from './latex/seen.ts'
 import { ID, MANIFEST, VERSION } from './manifest.ts'
-import { vouched } from './stale.ts'
+import { onProjectLeft, vouched } from './stale.ts'
 import { digestReasons } from './tell.ts'
-import type { Proposal } from './latex/propose.ts'
+import { brokeOf, noteAccept, toKnow, undoAccept } from './took.ts'
+import type { Check, Proposal } from './latex/propose.ts'
 import {
   MAX_DECLINE_REASON,
   cleanReason,
@@ -71,6 +73,7 @@ import {
   readFigure,
   readPaper,
   readSource,
+  sourceBytes,
   startPaper,
   whereItWouldGo,
   writeFile,
@@ -775,6 +778,9 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       + 'read it, and revise at once if it removes what you did not mean. Keep one suggestion to one change a person can '
       + 'judge at a glance; several small ones are answered faster than one large one. A suggestion the person '
       + 'declined may carry their reason, shown by list_proposals: read it before proposing the same change again. '
+      + 'The paper is compiled with your suggestion in it, in a scratch copy and in the background, and the person is '
+      + 'told beside Accept whether it compiles. The answer says so only when it is known already; list_proposals '
+      + 'says it once it is (compiles: …): revise one that does not. '
       + 'When the person has answered all your suggestions on a file, your session is sent one summary of what '
       + 'they decided, with their reasons, rather than a message per decision.',
     schema: {
@@ -904,6 +910,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
           rememberFiler(revised.id, askingPlace)
           /* Others of its own over the same words are what this one supersedes. */
           for (const one of extra) settle(named.project, epic, one.id, 'withdrawn')
+          const compiles = filedCheck(named.project, epic, revised.id)
           return [
             `Revised ${revised.id} (was pending): your new suggestion touched words your earlier one already covered, so it replaced that one `
               + `instead of standing beside it (revision ${revised.revisions}). Same filer: ${filer === 'an agent' ? 'no agent name given, so every caller without one counts as one filer' : `agent "${filer}"`}.`,
@@ -911,6 +918,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
             changeSaid(file, source, find, replace),
             `Revision token: ${issued.token}`,
             'Keep that token. The earlier one still works as well. Nothing is written until the person accepts it.',
+            ...compiles,
           ].join('\n')
         }
       }
@@ -948,6 +956,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       }
       lines.splice(1, 0, changeSaid(file, source, find, replace))
       if (group) lines.push(`Group "${group}": the reader answers every suggestion in the group together.`)
+      lines.push(...filedCheck(named.project, epic, filed.proposal.id))
       return lines.join('\n')
     },
   },
@@ -1046,6 +1055,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
           + 'the reader sees it marked as revised. Nothing is written until the person accepts it.',
         ...(lost ? [`It also deletes text your earlier version left in place${lostSaid(lost)}.`] : []),
         ...(asked && source !== null ? [changeSaid(made.proposal.file, source, asked.find, asked.replace)] : []),
+        ...filedCheck(named.project, epic, made.proposal.id),
       ].join('\n')
     },
   },
@@ -1103,7 +1113,8 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       + 'id, the file, the change as old -> new, the reason, and kind, order and state in brackets. old -> new is '
       + 'only the words that differ. Under a suggestion are the stored find and replace in full, as JSON strings: '
       + 'revise_edit replaces all of that find, so start from that replace. A state of "out of date" says the quoted text changed since it was suggested. A change that is not here was '
-      + 'accepted, declined, withdrawn or taken in by Auto accept; the latest answered ones follow, and a declined '
+      + 'accepted, declined, withdrawn or taken in by Auto accept; compiles: … is whether the paper compiles with a '
+      + 'suggestion in it, when that is known (its group whole; the first error as a JSON string, where LaTeX words it itself). The latest answered ones follow, and a declined '
       + 'one carries the person\'s reason when they gave one (reason: "…"), which you should read before proposing '
       + 'that change again. Suggestions are kept on this machine and survive a restart of this server.',
     schema: {
@@ -1148,6 +1159,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
           p.revisions ? `revised ${p.revisions}x` : '',
           p.group ? `group: ${p.group}` : '',
           kind !== 'staged' && !p.why ? 'no reason yet: explain_change attaches one' : '',
+          compilesSaid(p.check),
         ].filter(Boolean)
         const line = `${p.id}\t${p.file}\t${change}\t${p.why}\t(${extras.join(', ')})`
         /* The whole pair as stored, never the narrowed middle: a revision replaces all of it (#90). */
@@ -1280,7 +1292,46 @@ function everything(project: string, epic: string): { proposals: Proposal[]; ctx
   const staged = pendingFor(project, epic)
   const ctx = ctxOf(project, epic)
   const review = ctx ? reviewOf(ctx) : null
-  return { proposals: versionsOf([...staged, ...(review?.changes ?? [])]), ctx, review, said }
+  return { proposals: withChecks(project, epic, versionsOf([...staged, ...(review?.changes ?? [])])), ctx, review, said }
+}
+
+/**
+ * Each suggestion with what is known of whether the paper compiles with it.
+ *
+ * Reading the list is what asks (`compile/check.ts`): what is not known is
+ * compiled in the background, in a scratch copy, and the next read says it.
+ * Nothing waits for it here.
+ */
+function withChecks(project: string, epic: string, all: Proposal[]): Proposal[] {
+  const checked = checksFor(project, epic, all, sameWords, (at) => toKnow(project, epic, at))
+  together.set(`${project}\0${epic}`, checked?.together ?? null)
+  return checked ? all.map((p) => (checked.by.has(p.id) ? { ...p, check: checked.by.get(p.id)! } : p)) : all
+}
+
+/** What was last said of all the suggestions of a paper accepted together: beside the list, in `reviewFacts`. */
+const together = new Map<string, Check | null>()
+onProjectLeft((project) => {
+  for (const key of [...together.keys()]) if (key.startsWith(`${project}\0`)) together.delete(key)
+})
+
+/** What an agent is told of it, when it is known. The words are the engine's in part, so they are data: a JSON string. */
+function compilesSaid(check: Check | undefined): string {
+  if (!check) return ''
+  if (check.state === 'ok' || check.state === 'fixes') return 'compiles: yes'
+  const first = JSON.stringify(errorForAgent(check.first ?? ''))
+  if (check.state === 'breaks') return `compiles: no, and without it the paper does: ${first}`
+  if (check.state === 'already') return `compiles: no, and it is not known to be why: ${first}`
+  if (check.state === 'none') return `compiles: ${JSON.stringify(check.says)}`
+  return 'compiles: not known yet'
+}
+
+/** The same, as a line of the answer to the call that filed or revised it. Never waited for. */
+function filedCheck(project: string, epic: string, id: string): string[] {
+  if (!checksAreOn()) return []
+  const check = listOf(project, epic).find((p) => p.id === id)?.check
+  if (!check) return []
+  if (check.state === 'checking' || check.state === 'later') return ['Whether the paper compiles with it is being found out; list_proposals says when it is known.']
+  return [`The paper with it ${compilesSaid(check)}`]
 }
 
 /**
@@ -1420,6 +1471,9 @@ function reviewFacts(review: Review | null, project: string, epic: string): Reco
     baseline: review ? { mode: review.mode, says: review.baseline } : null,
     accepted: (review?.accepted ?? []).map((a) => ({ n: a.n, file: a.file, old: a.old.slice(0, 200), new: a.new.slice(0, 200), why: a.why, at: a.at, by: a.by, kind: a.kind })),
     untracked: review?.untracked ?? [],
+    /* Whether the paper compiles with all of them accepted, and the last accept when it stopped the paper compiling (#90). */
+    together: together.get(`${project}\0${epic}`) ?? null,
+    broke: brokeOf(project, epic, () => textKey(project, epic)),
   }
 }
 
@@ -1527,7 +1581,9 @@ function mcp(rpc: Rpc): Reply {
  */
 function outcomeLine(o: Outcome): string {
   const how =
-    o.state === 'accepted' && o.editedByAuthor
+    o.state === 'accepted' && o.undoneAt
+      ? 'accepted, then taken back by the author: the paper did not compile after it'
+      : o.state === 'accepted' && o.editedByAuthor
       ? 'accepted, adjusted by the author'
       : o.state === 'dropped' && o.supersededBy
         ? `superseded: the author accepted ${o.supersededBy}, a change to the same words; not declined`
@@ -2055,6 +2111,21 @@ export function answerAt(
     }
     const lead = members.find((m) => m.id === id) ?? members[0]!
 
+    /* Known to stop the paper compiling, of exactly what would be written (#90): not on the first press.
+       `anyway` is the person's second, with that said. Every way of accepting comes through here. */
+    if (body?.anyway !== true) {
+      const check = checkOf(project, epic, edits.map((one) => ({ file: lead.file, ...one })), members.length > 1 ? 'these changes' : 'this change')
+      if (check?.state === 'breaks') {
+        const all = everything(project, epic)
+        return {
+          status: 409,
+          body: { ok: false, breaks: true, error: `Not accepted yet. ${check.says}`, says: check.says, proposals: all.proposals, ...reviewFacts(all.review, project, epic) },
+        }
+      }
+    }
+
+    const bytesBefore = sourceBytes(epic, lead.file, project)
+    const keyBefore = textKey(project, epic)
     const beforeText = readSource(epic, lead.file, project)
     const written =
       members.length === 1
@@ -2097,6 +2168,17 @@ export function answerAt(
           proposals: listOf(project, epic),
         },
       }
+    }
+    if (bytesBefore) {
+      noteAccept(project, epic, {
+        ids: members.map((m) => m.id),
+        file: lead.file,
+        before: bytesBefore,
+        after: written.hash,
+        batch: str(body?.batch, 80) || null,
+        from: keyBefore,
+        to: textKey(project, epic),
+      })
     }
     for (const m of members) {
       settle(project, epic, m.id, 'accepted', edited(m) ? { editedByAuthor: true, final: given[m.id] } : {})
@@ -2197,6 +2279,11 @@ export function answerAt(
       const done = cancelAccepted(ctx, n)
       if (!done.ok) return bad(done.why, 409)
       said = 'That change is cancelled: the earlier words are back.'
+    } else if (action === 'undo') {
+      /* Put back exactly what the last accept changed, and only over the file it left (`took.ts`). */
+      const done = undoAccept(project, epic, typeof body?.n === 'number' ? body.n : Number(body?.n))
+      if (!done.ok) return bad(done.why, 409)
+      said = done.count > 1 ? `The last ${done.count} accepted changes are cancelled: the file is as it was before them.` : 'The last accepted change is cancelled: the file is as it was before it.'
     } else return bad('That is not something this door does.')
     const all = everything(project, epic)
     return ok({ ok: true, paper: readPaper(epic, project), proposals: all.proposals, ...reviewFacts(all.review, project, epic), said })

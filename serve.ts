@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { run } from 'kehikot-module-protocol/run'
 
+import { checksOn, stopChecks } from './compile/check.ts'
 import { toolchainStream } from './compile/install.ts'
 import { answer, BUILD, MANIFEST, MAX_BODY_BYTES, TICKET } from './doors.ts'
 import { ID, PREFERRED_PORT } from './manifest.ts'
@@ -20,6 +21,9 @@ import { watchDoor } from './watch.ts'
  */
 console.log(SAYS)
 
+/* Suggestions are compiled in the background before they are accepted (`compile/check.ts`), by a server and by nothing that only imports it. */
+checksOn()
+
 await run({
   id: ID,
   prefer: PREFERRED_PORT,
@@ -34,5 +38,8 @@ await run({
   /* `/api/watch`, the stream that tells the page a paper moved (`watch.ts`); the same door Vite mounts. */
   before: watchDoor,
   /* A digest still waiting for its quiet while is dropped; `list_proposals` keeps every decision. */
-  onStop: stopDigester,
+  onStop: () => {
+    stopDigester()
+    stopChecks()
+  },
 })

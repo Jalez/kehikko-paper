@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import { beforeDoors, doors, serves, type Answer } from 'kehikot-module-protocol/serve'
 import { defineConfig, type Plugin } from 'vite'
 
+import { checksOn } from './compile/check.ts'
 import { toolchainStream } from './compile/install.ts'
 import { BUILD, MANIFEST, MAX_BODY_BYTES, TICKET, answer } from './doors.ts'
 import { ID, PREFERRED_PORT } from './manifest.ts'
@@ -179,6 +180,8 @@ export default defineConfig({
     says(),
     /* `/api/watch`, a stream the doors cannot answer (`watch.ts`): ahead of them, as on `run`. */
     beforeDoors(watchDoor, { name: 'paper-watch' }),
+    /* Suggestions are compiled in the background before they are accepted (`compile/check.ts`): by a server, as `serve.ts` has it. */
+    { name: 'paper-checks', configureServer: () => checksOn() },
     doors({
       manifest: MANIFEST,
       answer: through,

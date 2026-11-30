@@ -69,7 +69,19 @@ export interface HeaderState {
    * walk (a group is one), `position` is "2 of 5" for the current one, null
    * when none is current; `editing` while the author's own text is being typed.
    */
-  suggest?: { stops: number; position: string | null; editing: boolean; busy: boolean; noMore?: boolean; heard?: boolean }
+  suggest?: {
+    stops: number
+    position: string | null
+    editing: boolean
+    busy: boolean
+    noMore?: boolean
+    heard?: boolean
+    /** The paper would not compile with the current one; `anyway` once Accept was pressed on it. */
+    breaks?: boolean
+    anyway?: boolean
+    /** Nor with all of them, or (`one`) one of them is known to stop it. */
+    allBreaks?: 'all' | 'one' | null
+  }
   /**
    * The host draws this page's footer (`footer.ts`), so what is a readout goes
    * there and not here: the compile time and pages from Compile's result, the
@@ -287,7 +299,8 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
       }) as HeaderItemInput
     if (!footed) items.push(move('sg-prev', 'Previous suggestion', 'chevron-left', '⌥['), move('sg-next', 'Next suggestion', 'chevron-right', '⌥]'))
     items.push(
-      act('sg-accept', q.editing ? 'Accept my version' : 'Accept suggestion', 'check', '⌥↵'),
+      /* Accept says so, and the second press is named for what it does (#90). */
+      act('sg-accept', q.anyway ? 'Accept anyway · would not compile' : q.editing ? 'Accept my version' : q.breaks ? 'Accept suggestion · would not compile' : 'Accept suggestion', 'check', '⌥↵'),
       act('sg-reject', 'Reject suggestion', 'x', '⌥⇧↵'),
       act('sg-edit', q.editing ? 'Stop editing suggestion' : 'Edit suggestion', 'pencil', '⌥E'),
     )
@@ -295,7 +308,14 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
       items.push({
         kind: 'run',
         id: 'sg-all',
-        label: `Accept all ${q.stops} suggestions`,
+        /* Armed by the host before it runs (`confirm`): the second press it asks for is the one that accepts it anyway. */
+        label: cut(
+          q.allBreaks === 'all'
+            ? `Accept all ${q.stops} anyway · would not compile`
+            : q.allBreaks === 'one'
+              ? `Accept all ${q.stops} anyway · one would not compile`
+              : `Accept all ${q.stops} suggestions`,
+        ),
         group: SUGGESTIONS,
         confirm: true,
         disabled: q.busy ? 'Another suggestion is being answered.' : null,

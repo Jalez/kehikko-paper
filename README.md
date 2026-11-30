@@ -270,8 +270,10 @@ of the paper's real path>/`, holding `work/` (the engine's output directory,
 emptied before each run), `good/` (the PDF, SyncTeX file and a small
 `meta.json` from the last run that produced a PDF, and under `good/aux/` what
 that run wrote for the next one to read: every `.aux`, the `.bbl`, the `.toc`)
-and `parts/` (one folder per picked selection compiled on its own — see "A
-picked part, compiled on its own").
+`parts/` (one folder per picked selection compiled on its own — see "A
+picked part, compiled on its own") and, while one is running, `check/<pid>/`
+(the scratch copy a suggestion is compiled in — see "Whether the paper compiles
+with it").
 
 Not beside the paper, and not elsewhere under `.kehikot/`: a build is derived —
 losing it costs one compile — it is per machine, and the paper's folder may be
@@ -802,6 +804,79 @@ left, *No more changes* is said briefly on the *Next* item. Under Auto accept it
 has nothing to do and its label says so. Cancelling a change that is in the file
 puts the old text back as one step of the editor's own undo.
 
+### Whether the paper compiles with it
+
+(2.24.0, #90.) An agent's suggestion — a group as one — is compiled into the
+paper before the person is asked about it, and its tag says what came of it, in
+words, at every place (`compile/check.ts`):
+
+| Says | When |
+| --- | --- |
+| *Compiles.* | it does |
+| *The paper compiles now and would not with this change. First error: main.tex, line 3: …* | it stops the paper compiling |
+| *The paper already does not compile, with or without this change. …* | it was broken already: the suggestion is not blamed, and takes one press |
+| *The paper does not compile now. With this change it does.* | it mends it |
+| *Not checked yet whether it compiles.* / *Checking whether it compiles…* | it is waiting, or running |
+| *Not checked (no LaTeX).* / *Not checked whether it compiles: …* | there is no engine, or the reason it cannot be told: another build's file, a package that could not be fetched, the time limit, a folder of over 4000 files or a paper of over 12 MB of text |
+
+- **In a scratch copy.** The paper's folder is mirrored with links into the build
+  folder, with the one file the suggestion changes a real file there; the folders
+  above it, up to the project, are mirrored too, so `../../figures/plot.pdf` is
+  found. No engine runs in the person's folder and nothing is written there; a
+  file of the copy is only ever made new, never written through a link. Engine,
+  arguments, confinement, time limit and the reading of the errors are the
+  person's own compile's. What compiles is the exit code and a PDF, as there.
+- **Behind the person's own compile, one at a time.** One check runs at a time,
+  over all papers. It stops when the person's compile (of any paper) begins and
+  is made again after; it stops for good when the text moves or the suggestion is
+  answered or revised. It begins 1.2 s after the last thing that happened.
+- **Kept by content.** A text of the paper is named by every `.tex` in the folder
+  and everything beside them, and what is known of it is kept in memory
+  (`compile/verdicts.ts`), the person's own compiles included. An unchanged
+  suggestion costs nothing to read again, and the paper as it is has usually been
+  compiled already. What a paper draws from elsewhere in its project is not part
+  of the name, except that a file the engine did not find is looked for again.
+- **Bounded.** A change to the text makes every suggestion another text: for one
+  text at most 12 checks, and two minutes together. The rest say *Not checked yet*
+  and are checked when the text is another (one of them was answered).
+- **What it costs** is one compile of the paper per suggestion, and per change of
+  the text: about 1.5 s on a one-page article with Tectonic.
+- **Accept** on one that stops the paper compiling reads *Accept change (would
+  not compile)*, and the first press accepts nothing: it becomes *Accept anyway*,
+  and a press after that accepts. A press within 0.8 s is taken to be the same
+  press (a double click, a held key), and one after the suggestion changed or the
+  person went elsewhere is a first press again. The same by the tag, the header
+  and the keys: the door refuses the first (409, `breaks: true`) and takes
+  `anyway: true`. *Decline* is as it was. *Accept my version* is measured as what
+  would be written, and is refused only when exactly that text is known to fail.
+- **Accept all** is checked as all of them together, taken as Accept all takes
+  them. Its item says *Accept all 3 anyway · would not compile* (or *one would
+  not compile*) before the press that its confirmation asks for. One that the page
+  had not heard of is left, and the page says so.
+- **Auto accept** waits until it is known, takes one at a time (the next is found
+  out about with the text as it then is), and leaves one that stops the paper
+  compiling to the person, with its group; the Inbox says so.
+- **After an accept that stopped it compiling** a line over both panes says so,
+  with the first error, *Cancel the last accepted change* and *Keep it*
+  (`took.ts`). Cancel puts back the bytes of every file that accept changed (all of
+  them, when several were accepted with one press), and the baseline with them.
+  It is refused when one of those files has changed since. Offered when the paper
+  compiled before that accept, or before earlier ones with nothing but accepts
+  between; not when it was broken already. In memory: a restart forgets it, and
+  *Cancel the last accepted change* in the Run menu is then what there is.
+- **Agents** are told it when it is known and never wait for it: `list_proposals`
+  has `compiles: yes`, `compiles: no, and without it the paper does: "…"` or
+  `compiles: not known yet` on the line, and `propose_edit` and `revise_edit` say
+  it in their answer when that very text has been tried. The error is a JSON
+  string, and only where LaTeX words it itself; of any other an agent is told
+  where it is. A suggestion is a program, and an error can be made to say what
+  the engine can read, which is more than this door hands out (`errorForAgent`).
+  The person sees it whole.
+
+A change already in the files is not checked: accepting it writes nothing, and
+the person's own compile is of it. Nothing is checked by a module that is only
+imported: `serve.ts` and `vite.config.ts` turn it on.
+
 ### Where it is kept
 
 All of this is on the machine, never in the project, under the Kehikot folder's
@@ -852,7 +927,7 @@ tool that writes a `.tex`, accepts or cancels a change, or toggles Auto accept**
 `list_proposals` lists everything waiting, staged and in the files:
 `id<TAB>file<TAB>old -> new<TAB>why<TAB>(kind: staged|disk|new|deleted, state:
 pending|out of date (changed|ambiguous|gone), order: n of m, revised, group,
-no reason yet…)`, and under a suggestion two more lines, `  find: "…"` and
+no reason yet…, compiles: …)`, and under a suggestion two more lines, `  find: "…"` and
 `  replace: "…"` — the whole stored pair as JSON strings, since *old -> new* is
 only the words that differ — then recent outcomes and what Auto accept took in.
 `explain_change { project, epic, id, why }` records the reason of a change in
@@ -1096,7 +1171,7 @@ pushing. `git.ts` says what it refuses and why.
 | `POST /api/toolchain/install`, `/api/toolchain/cancel` | start fetching the missing pieces (answers at once); stop |
 | `GET /api/sync` | `file`+`line`[+`to`] → rectangles; `page`+`x`+`y` → file and line; `part=<key>` asks one selection's own PDF |
 | `GET /api/proposals`, `POST /api/proposal` | everything waiting for review (staged and in the files, with Auto accept, the baseline in words and what was accepted lately); accept or cancel one |
-| `POST /api/review` | the person's own settings and notes: Auto accept, Jump to next change, a reason, cancel a change accepted lately |
+| `POST /api/review` | the person's own settings and notes: Auto accept, Jump to next change, a reason, cancel a change accepted lately, put back the last accept (`undo`) |
 | `GET /api/uncommitted`, `POST /api/save` | where the repository stands; commit |
 | `GET /api/changes` | both of the above reads in one, with a `tag`; `since=<tag>` that is still the tag answers `{ ok, same: true, tag }` |
 | `GET /api/watch` | server-sent events: `ready`, then `changed` with the new tag whenever the paper's files, its repository's `HEAD`/`index` or this process's suggestions and review state move |
@@ -1148,11 +1223,14 @@ compile/engine.ts    which engine and its arguments (pure)
 compile/log.ts       an engine's errors as file and line (pure)
 compile/synctex.ts   the SyncTeX reader, both directions, the page map (pure)
 compile/build.ts     the queue, the build folder, the spawn
+compile/check.ts     whether the paper compiles with a suggestion in it: the scratch copy and its queue
+compile/verdicts.ts  what is known of which text of a paper compiles
 compile/part.ts      a picked part on its own: what can be, and how it is asked for (pure)
 compile/toolchain.ts the compiler this module can fetch: pinned addresses, sizes, checksums (pure)
 compile/install.ts   fetching it: download, verify, extract one file, rename into place
 latex/               the parser, labels, bibliography, proposals, diff
 proposals.ts, git.ts suggestions in memory; commits
+took.ts              the suggestions accepted lately, kept so the last can be put back exactly
 src/                 the page: workspace.tsx, editor/, pdf/, the hooks
 src/focus.ts         the paper narrowed to the picked parts of the epic (pure)
 ```

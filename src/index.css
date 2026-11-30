@@ -749,6 +749,26 @@
 .cm-sugg-note {
   font-style: italic;
 }
+/* Whether the paper compiles with it. The words say it; the colour only agrees. */
+.cm-sugg-compiles {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cm-sugg-tag[data-sugg-check='breaks'] .cm-sugg-compiles {
+  flex-basis: 100%;
+  font-style: normal;
+  color: var(--gone);
+}
+.cm-sugg-tag[data-sugg-check='breaks'] .cm-sugg-accept[data-sugg-answer] {
+  color: var(--gone);
+  background: color-mix(in oklch, var(--gone) 10%, transparent);
+}
+/* A whole sentence goes to a line of its own rather than between the buttons. */
+.cm-sugg-tag[data-sugg-check='already'] .cm-sugg-compiles,
+.cm-sugg-tag[data-sugg-check='fixes'] .cm-sugg-compiles,
+.cm-sugg-tag[data-sugg-check='none'] .cm-sugg-compiles {
+  flex-basis: 100%;
+}
 .cm-sugg-why {
   min-width: 0;
   overflow-wrap: anywhere;
