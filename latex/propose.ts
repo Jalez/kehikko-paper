@@ -172,13 +172,179 @@ export interface Check {
  *
  * Restamped with the file's hash so the door will accept it. That is the
  * right stamp, because these offsets were just measured against that file.
+ *
+ * And whole: "two agents want" is in "two agents wanted", and is not the passage
+ * it was. `beside` is what of a word stood beside the quote when it was last
+ * measured (`Rest`); nothing, unless the agent quoted half a word.
  */
-export function refile(proposal: Proposal, source: string, hash: string): Proposal | null {
+export function refile(proposal: Proposal, source: string, hash: string, beside: Rest = NO_REST): Proposal | null {
   if (!proposal.asked) return null
   const again = propose(source, proposal.asked.find, proposal.asked.replace)
   if ('why' in again) return null
+  if (!sameRest(restIn(source, proposal.asked.find), beside)) return null
   const { held: _was, ...rest } = proposal
   return { ...rest, from: again.from, to: again.to, text: again.text, was_text: again.was_text, was: hash }
+}
+
+/**
+ * What of a word stands beside a quote, on either side: '' and '' for a quote
+ * of whole words, which is nearly all of them.
+ *
+ * A quote is found again as characters, and characters are found inside other
+ * words: "agents want" in "agents wanted". Those are not the words the filer
+ * quoted, and what it proposed in their place runs together with what is left
+ * of them ("one agent wantsed"). So a quote is whole only while what is joined
+ * to it is what it was. A letter, a digit and an accent join; so do a hyphen or
+ * an apostrophe between letters, a point between digits, and a backslash to
+ * what follows it. A space, other punctuation and the rest of LaTeX do not.
+ */
+export interface Rest {
+  left: string
+  right: string
+}
+
+const NO_REST: Rest = { left: '', right: '' }
+/** As much of one side as is looked at: longer than any word. */
+const REACH = 256
+
+const sameRest = (a: Rest, b: Rest): boolean => a.left === b.left && a.right === b.right
+
+/** Whether two stretches of source, put together, make one word where they meet. */
+export function joined(left: string, right: string): boolean {
+  const l = left.slice(-8)
+  const r = right.slice(0, 8)
+  if (!l || !r) return false
+  return (
+    (/[\p{L}\p{N}\p{M}_]$/u.test(l) && /^(?:[\p{L}\p{N}\p{M}_]|[-'’‐‑][\p{L}\p{N}])/u.test(r)) ||
+    (/[\p{L}\p{N}\p{M}][-'’‐‑]$/u.test(l) && /^[\p{L}\p{N}]/u.test(r)) ||
+    (/\p{N}$/u.test(l) && /^[.,]\p{N}/u.test(r)) ||
+    (/\p{N}[.,]$/u.test(l) && /^\p{N}/u.test(r)) ||
+    /^\p{M}/u.test(r) ||
+    /(?:^|[^\\])(?:\\\\)*\\$/.test(left.slice(-REACH))
+  )
+}
+
+const unitsAt = (text: string, at: number): number => (text.codePointAt(at)! > 0xffff ? 2 : 1)
+
+function restBetween(before: string, quote: string, after: string): Rest {
+  const head = (quote + after).slice(0, REACH)
+  const tail = (before + quote).slice(-REACH)
+  let i = 0
+  while (i < after.length && joined(tail + after.slice(0, i), after.slice(i))) i += unitsAt(after, i)
+  let j = before.length
+  while (j > 0 && joined(before.slice(0, j), before.slice(j) + head)) j -= j > 1 ? unitsAt(before, j - 2) : 1
+  return { left: before.slice(j), right: after.slice(0, i) }
+}
+
+/** What of a word stands beside this range of bytes. */
+export function restOf(bytes: Buffer, from: number, to: number): Rest {
+  return restBetween(bytes.toString('utf8', Math.max(0, from - REACH), from), bytes.toString('utf8', from, to), bytes.toString('utf8', to, to + REACH))
+}
+
+/** What of a word stands beside a quote that is in the text once. */
+export function restIn(source: string, find: string): Rest {
+  const at = source.indexOf(find)
+  if (at === -1) return NO_REST
+  return restBetween(source.slice(Math.max(0, at - REACH), at), find, source.slice(at + find.length, at + find.length + REACH))
+}
+
+/**
+ * Where the passage a suggestion quotes is (bytes), in the text it was measured
+ * against; the words it changes, for one kept without a quote. Null when what is
+ * kept of it does not add up, and it has no place that can be trusted.
+ */
+export function passageOf(p: Pick<Proposal, 'from' | 'to' | 'text' | 'was_text' | 'asked'>): { from: number; to: number } | null {
+  if (!p.asked) return { from: p.from, to: p.to }
+  const change = narrow(p.asked.find, p.asked.replace)
+  if (!change || change.text !== p.text || p.asked.find.slice(change.at, change.upto) !== p.was_text) return null
+  const from = p.from - bytesOf(p.asked.find.slice(0, change.at))
+  return { from, to: from + bytesOf(p.asked.find) }
+}
+
+/** Whether the whole passage a suggestion quotes stands at its place in these bytes. What is written from a suggestion is written only then. */
+export function standsIn(p: Proposal, bytes: Buffer): boolean {
+  const at = passageOf(p)
+  if (!at || at.from < 0 || at.to > bytes.length) return false
+  return bytes.subarray(at.from, at.to).equals(Buffer.from(p.asked?.find ?? p.was_text, 'utf8'))
+}
+
+/** The bytes with these ranges replaced, all of them ranges of the bytes as they are. */
+export function withRanges(bytes: Buffer, edits: readonly { from: number; to: number; text: string }[]): Buffer {
+  let out = bytes
+  /* From the end backwards, so a splice moves nothing still to come. */
+  for (const one of [...edits].sort((a, b) => b.from - a.from || b.to - a.to)) {
+    out = Buffer.concat([out.subarray(0, one.from), Buffer.from(one.text, 'utf8'), out.subarray(one.to)])
+  }
+  return out
+}
+
+/** One change made to a file, or several made in one write: each range is of the file before. */
+export interface Applied {
+  file: string
+  /** The hash of the file before. */
+  was: string
+  edits: readonly { from: number; to: number; text: string }[]
+  before: Buffer
+  after: Buffer
+}
+
+/** Whether what was changed is in the passage a suggestion quotes, with the word it begins and the one it ends in, or right beside it. */
+export function touchesPassage(p: Proposal, applied: Pick<Applied, 'edits' | 'before'>): boolean {
+  const at = passageOf(p)
+  if (!at) return true
+  const rest = restOf(applied.before, at.from, at.to)
+  const from = at.from - bytesOf(rest.left)
+  const to = at.to + bytesOf(rest.right)
+  return applied.edits.some((one) => one.from <= to && one.to >= from)
+}
+
+/**
+ * A suggestion, moved onto a file this program has just changed.
+ *
+ * What was changed elsewhere is arithmetic (`rebase`), and exact. What was
+ * changed in the passage it quotes, or right beside it, is not: the two ranges
+ * may share no byte and the passage still be gone. "two agents want" → "one
+ * agent wants" and "agents want" → "agents wanted" touch without overlapping,
+ * and moving the second by the length of the first made "one agent wantsed". So
+ * such a suggestion is looked for again by its own words, as after a change on
+ * disk (`relocate`): whole and in one place, it is there; otherwise it is held.
+ * So is one that was measured against another text, or is held already: no
+ * arithmetic is about those.
+ *
+ * @param rest what stood beside its quote when it was last measured, for one whose place in `before` is not known
+ */
+export function carry(p: Proposal, applied: Applied, hash: string, rest?: Rest): Proposal {
+  if (p.file !== applied.file) return p
+  const at = p.held || p.was !== applied.was || !standsIn(p, applied.before) ? null : passageOf(p)
+  if (!at) return relocate(p, applied.after.toString('utf8'), hash, rest)
+  const beside = restOf(applied.before, at.from, at.to)
+  const touched = touchesPassage(p, applied)
+  if (touched && p.asked) return relocate(p, applied.after.toString('utf8'), hash, beside)
+  let moved: Proposal | null = p
+  /* Latest range first, so what is still to come keeps its coordinates. */
+  for (const one of [...applied.edits].sort((x, y) => y.from - x.from || y.to - x.to)) moved = moved && rebase(moved, { file: p.file, ...one }, hash)
+  /* Without a quote there are only the words it changes to look at; an insertion has none. */
+  if (moved && touched && (p.from === p.to || !sameRest(restOf(applied.after, moved.from, moved.to), beside))) moved = null
+  return moved ?? relocate(p, applied.after.toString('utf8'), hash, beside)
+}
+
+/**
+ * Two changes of one group that would run together: they touch, one quotes words
+ * the other changes, and what each puts there makes one word with the other.
+ * Answers that word. Each is right about the text as it is, and what they would
+ * write together is neither's ("wants" and "ed").
+ */
+export function runsTogether(
+  members: readonly { from: number; to: number; text: string; passage: { from: number; to: number } | null }[],
+): string | null {
+  for (const a of members) {
+    for (const b of members) {
+      if (a === b || a.to !== b.from || !joined(a.text, b.text)) continue
+      const quotes = (p: typeof a, q: typeof a) => p.passage !== null && p.passage.from < q.to && q.from < p.passage.to
+      if (quotes(a, b) || quotes(b, a)) return `${/\S*$/.exec(a.text.slice(-60))![0]}${/^\S*/.exec(b.text.slice(0, 60))![0]}`
+    }
+  }
+  return null
 }
 
 /** The shortest stretch of a quote worth pointing at: shorter than this matches by accident. */
@@ -188,7 +354,8 @@ const MIN_ANCHOR = 12
  * `refile`, and when that finds nothing exactly once, the nearest honest
  * answer: never a drop.
  *
- *  1. The whole quote exactly once: filed again, as `refile` does.
+ *  1. The whole quote exactly once: filed again, as `refile` does. Where it has
+ *     run together with what now stands beside it, `changed`, over those words.
  *  2. The whole quote more than once: the occurrence nearest where it was,
  *     `ambiguous`.
  *  3. Part of it: the longest stretch of its start or its end that is still in
@@ -199,8 +366,8 @@ const MIN_ANCHOR = 12
  * 2 to 4 keep the proposal and hold its Accept back; none of them guesses a
  * byte to write.
  */
-export function relocate(proposal: Proposal, source: string, hash: string): Proposal {
-  const exact = refile(proposal, source, hash)
+export function relocate(proposal: Proposal, source: string, hash: string, rest: Rest = NO_REST): Proposal {
+  const exact = refile(proposal, source, hash, rest)
   if (exact) return exact
   const keep = (extra: Partial<Proposal>): Proposal => ({ ...proposal, was: hash, ...extra })
   /* Without the quote there is nothing to look for. */
@@ -226,7 +393,7 @@ export function relocate(proposal: Proposal, source: string, hash: string): Prop
   }
   if (find && source.includes(find)) {
     const at = near(find)
-    if (at !== -1) return placed(at, find.length, 'ambiguous')
+    if (at !== -1) return placed(at, find.length, source.indexOf(find) === source.lastIndexOf(find) ? 'changed' : 'ambiguous')
   }
   /* Longest agreeing start and end: monotone, so a binary search finds each. */
   const longest = (of: (n: number) => string): number => {
@@ -366,6 +533,10 @@ export function propose(source: string, find: string, replace: string): Proposed
  * there is no honest place to put it — the same conclusion `narrow`'s essay
  * reaches about anchors inside a replaced range, reached again one layer up.
  *
+ * It is exact about the RANGE, which is only the words that differ. Whether the
+ * passage they were quoted in is still there is another question, and this is
+ * not asked until that one is answered: see `carry`, its one caller.
+ *
  * ## This is deliberately NOT what happens to notes and passages
  *
  * The README is explicit that an edit moves every anchor below it and that this
@@ -410,18 +581,4 @@ export function rebase(
   /* What is left overlaps, including the degenerate case of an insertion made
      inside a proposal's range. Those bytes were rewritten. */
   return null
-}
-
-/**
- * What a proposal that did not survive is called, in a sentence a person reads.
- *
- * Said out loud rather than removed in silence: a suggestion vanishing off the
- * page while somebody was deciding about it reads as the page having lost it.
- */
-export function droppedBecause(count: number): string {
-  if (count <= 0) return ''
-  return count === 1
-    ? 'One other suggestion covered the same words, and the text it described has been rewritten: it is marked out of date.'
-    : `${count} other suggestions covered the same words, and the text they described has been rewritten: they are `
-      + 'marked out of date.'
 }

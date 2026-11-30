@@ -29,7 +29,7 @@ import { pdfIsOf } from './pdf/of.ts'
 import type { PdfMark, Preview } from './pdf/pdf-view.tsx'
 import { endOfPick, placeWord, wholeWords } from './pdf/words.ts'
 import { keyOf, received } from './pointed.ts'
-import { LOOK_AGAIN, relatedTo, seenOf, wordsOf } from '../latex/seen.ts'
+import { LOOK_AGAIN, leftBehind, relatedTo, seenOf, wordsOf } from '../latex/seen.ts'
 import { groupMembers, placement, position as positionOf, stepInGroup, stepPlace, stopKeyOf, stopsOf } from './suggestions.ts'
 import type { InlineSuggestion } from './editor/source-editor.tsx'
 import { BrokeNotice } from './broke.tsx'
@@ -1443,7 +1443,7 @@ export function Workspace({
    * a suggestion's file name is how its place on the page is asked for.
    */
   const attend = useCallback(
-    (at: Noted, words: string) => {
+    (at: Noted, words: string | null) => {
       setNoted(at)
       const typing = editorBox.current !== null && editorBox.current.contains(document.activeElement)
       if (typing) {
@@ -1505,6 +1505,8 @@ export function Workspace({
     if (!held) return
     const reveal = accepted.current
     accepted.current = false
+    /* What the accept left out of date is said on this line, and is news; that the text it wrote has landed is not. */
+    const keeps = reveal && leftBehind(wire.said)
     attend(
       {
         file: landedChange.file,
@@ -1513,7 +1515,7 @@ export function Workspace({
         parts: landedChange.parts?.map((one) => ({ from: byteAt(held.text, one.from, held.eol), to: byteAt(held.text, one.to, held.eol) })),
         reveal,
       },
-      `${landedChange.file} changed on disk. What changed is marked.`,
+      keeps ? null : `${landedChange.file} changed on disk. What changed is marked.`,
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [landedChange?.n])
@@ -1923,7 +1925,8 @@ export function Workspace({
           /* The header's result slot is shown on a pinned item only while it is
              hovered, and Enter was pressed in the editor: the line at the foot
              of the container is where it is read. */
-          setSaid('No more changes.')
+          /* Not over what the accept has just said it left out of date. */
+          setSaid((now) => (leftBehind(now) ? `${now} No more changes.` : 'No more changes.'))
         }
         return
       }

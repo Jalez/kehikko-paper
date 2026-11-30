@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 
-import { rebase, relocate, type Proposal } from './latex/propose.ts'
+import { carry, passageOf, relocate, restIn, restOf, standsIn, type Applied, type Proposal, type Rest } from './latex/propose.ts'
 import { epicsWithState, paperState, readKept, removeState, writeJson } from './machine.ts'
 import { join } from 'node:path'
 import { onProjectLeft } from './stale.ts'
@@ -223,6 +223,25 @@ const pending = {
     for (const at of memory.keys()) if (at.startsWith(`${project}${SEP}`)) found.add(at)
     return [...found]
   },
+}
+
+/**
+ * What stood beside each quote when it was last found whole (`Rest`): the only
+ * way to tell a quote that always ended inside a word from one whose word has
+ * grown. In this process's memory, like everything about a measurement; after a
+ * restart it is read off the file again where the file is still the one that
+ * was measured, and otherwise a quote is expected to be of whole words.
+ */
+const beside = new Map<string, { find: string; rest: Rest }>()
+
+function besideOf(p: Proposal): Rest | undefined {
+  const had = beside.get(p.id)
+  return had && had.find === p.asked?.find ? had.rest : undefined
+}
+
+/** A suggestion has just been measured against this text, and its quote is in it once. */
+export function measured(p: Proposal, source: string): void {
+  if (p.asked && !p.held) beside.set(p.id, { find: p.asked.find, rest: restIn(source, p.asked.find) })
 }
 
 function key(project: string, epic: string): string {
@@ -714,6 +733,7 @@ export function setWhy(project: string, epic: string, id: string, why: string): 
 /** Forget one, whether it was accepted, rejected or refused. */
 export function drop(project: string, epic: string, id: string): void {
   const at = key(project, epic)
+  beside.delete(id)
   const held = pending.get(at)
   if (!held) return
   const left = held.filter((p) => p.id !== id)
@@ -722,55 +742,41 @@ export function drop(project: string, epic: string, id: string): void {
 }
 
 /**
- * Move every surviving suggestion onto the file as it now is.
+ * Move every suggestion still waiting onto the file as it now is, after a write
+ * this process made from one of them: by arithmetic where nothing it quotes was
+ * touched, and by its own words where something was (`carry`).
  *
- * Called after ANY successful write to a paper — an accepted proposal, and
- * equally a correction a person typed into the prose. That second case is the
- * one worth being explicit about: a reader fixing a typo two paragraphs above a
- * pending suggestion has moved its bytes just as surely as accepting another
- * suggestion would, and a rebase that only ran on the accept path would leave
- * the pending list quietly wrong exactly when somebody was using the feature
- * this module is named for.
- *
- * Answers how many did not survive, so the page can say so out loud rather than
- * letting a suggestion disappear while somebody was reading it.
+ * Nothing is dropped. Answers those this left out of date, so the page can say
+ * which out loud rather than letting a suggestion go stale while somebody was
+ * reading it.
  */
-export function rebaseAll(
-  project: string,
-  epic: string,
-  applied: { file: string; from: number; to: number; text: string },
-  hash: string,
-): number {
+export function carryAll(project: string, epic: string, applied: Applied, hash: string): Proposal[] {
   const at = key(project, epic)
   const held = pending.get(at)
-  if (!held?.length) return 0
-  const kept: Proposal[] = []
-  let lost = 0
-  for (const proposal of held) {
-    const moved = rebase(proposal, applied, hash)
-    if (moved) kept.push(moved)
-    else {
-      /* Its bytes were rewritten, so there is no arithmetic that moves it. It
-         is NOT dropped: it keeps the hash it was measured at, which no longer
-         matches the file, and the next measurement (`remeasure`) looks for its
-         quoted words again — drawing it where they are, holding it back where
-         they changed, listing it as out of date where they are gone. */
-      lost += 1
-      kept.push(proposal)
-    }
-  }
-  if (kept.length) pending.set(at, kept)
-  else pending.delete(at)
+  if (!held?.length) return []
+  const lost: Proposal[] = []
+  const kept = held.map((proposal) => {
+    const now = carry(proposal, applied, hash, besideOf(proposal))
+    if (now.held && !proposal.held) lost.push(now)
+    return now
+  })
+  pending.set(at, kept)
   return lost
+}
+
+/** The same as `measured`, off the place it is at: its quote may be in the text more than once. */
+function noteBeside(p: Proposal, bytes: Buffer): void {
+  const at = p.held || !p.asked ? null : passageOf(p)
+  if (at) beside.set(p.id, { find: p.asked!.find, rest: restOf(bytes, at.from, at.to) })
 }
 
 /**
  * Measure every pending suggestion against the file as it is on disk NOW, and
  * say which ones no longer describe anything.
  *
- * ## The case `rebaseAll` cannot see
+ * ## The case `carryAll` cannot see
  *
- * `rebaseAll` runs after a write THIS process made, and shifts by arithmetic.
+ * `carryAll` runs after a write THIS process made, whose shape is known.
  * A file also changes when this process is not looking — the author saves a
  * chapter from a real editor, a merge lands, a branch is checked out — and
  * then every proposal on that file carries a hash the door will refuse. They
@@ -789,8 +795,8 @@ export function rebaseAll(
  * it. See `changed` in `use-paper.ts`.
  *
  * `current` is asked for a file's hash and source only when a proposal on
- * that file is stale, so a list whose hashes all match costs no file reads at
- * all; a file it answers `null` about — gone, unreadable, no longer named by
+ * that file is stale, or has not been looked at by this process, so a list read
+ * again costs no file reads at all; a file it answers `null` about — gone, unreadable, no longer named by
  * the paper — holds every proposal on it as `gone`, until it is back.
  *
  * Answers the ones that did not survive, with the file each was about, so the
@@ -823,24 +829,37 @@ export function remeasure(
     /* A hash that fits says the place was measured against this text. One that is nowhere was not
        measured against any: its file may have been away, and be back just as it was. */
     if (file.hash === proposal.was && proposal.held !== 'gone') {
-      kept.push(proposal)
-      continue
+      /* The hash is this program's word that the place was measured, and versions before 2.25.1 gave it
+         to places that were only moved. So once per process the passage itself
+         is looked for where it is said to be. */
+      if (proposal.held || !proposal.asked || besideOf(proposal)) {
+        kept.push(proposal)
+        continue
+      }
+      const bytes = Buffer.from(file.source, 'utf8')
+      if (standsIn(proposal, bytes)) {
+        noteBeside(proposal, bytes)
+        kept.push(proposal)
+        continue
+      }
     }
-    const again = relocate(proposal, file.source, file.hash)
-    if (again.held === 'gone' && file.hash === proposal.was) {
+    const again = relocate(proposal, file.source, file.hash, besideOf(proposal))
+    measured(again, file.source)
+    if (again.held === 'gone' && proposal.held === 'gone' && file.hash === proposal.was) {
       kept.push(proposal)
       continue
     }
     changed = true
     if (again.held && again.held !== proposal.held) {
+      const since = file.hash === proposal.was ? `${proposal.file} was changed since it was suggested` : `${proposal.file} changed on disk`
       lost.push({
         file: proposal.file,
         why:
           again.held === 'changed'
-            ? `${proposal.file} changed on disk and part of the text it was about was rewritten.`
+            ? `${since} and part of the text it was about was rewritten.`
             : again.held === 'ambiguous'
-              ? `${proposal.file} changed on disk and the text it was about is now in the file more than once.`
-              : `${proposal.file} changed on disk and the text it was about is no longer there.`,
+              ? `${since} and the text it was about is now in the file more than once.`
+              : `${since} and the text it was about is no longer there.`,
       })
     }
     kept.push(again)
@@ -851,7 +870,7 @@ export function remeasure(
 
 /**
  * What the suggestions that did not survive a change on disk are called, in a
- * sentence a person reads — the counterpart of `droppedBecause`, for the
+ * sentence a person reads — the counterpart of `outOfDateBecause`, for the
  * change this process did not make.
  */
 export function lostBecause(lost: readonly { file: string; why: string }[]): string {
@@ -876,6 +895,7 @@ export function forgetAllProposals(): void {
   loaded.clear()
   aside.clear()
   filers.clear()
+  beside.clear()
 }
 
 /**
@@ -888,4 +908,5 @@ export function restartProposals(): void {
   loaded.clear()
   aside.clear()
   filers.clear()
+  beside.clear()
 }

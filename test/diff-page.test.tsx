@@ -347,9 +347,18 @@ describe('what 2.24 kept', () => {
   }, 15_000)
 
   test('answered, what was drawn is what is written: the passage as it would read', () => {
+    /* One of them quotes the words another changes, and changes words that touch them: out of date once that is accepted (2.25.1). */
+    const left: string[] = []
     for (const p of list().proposals.filter((one) => !one.held && one.asked && !one.group && !one.alt)) {
       const main = join(project, '.kehikot', 'paper', EPIC, 'main.tex')
       const before = readFileSync(main, 'utf8')
+      if (list().proposals.find((one) => one.id === p.id)!.held) {
+        left.push(p.asked!.find)
+        const seen = Object.fromEntries(list().proposals.map((one) => [one.id, wordsOf(one)]))
+        expect(answerAt('POST', '/api/proposal', new URLSearchParams({ epic: EPIC, project }), { id: p.id, decision: 'accept', seen }, TICKET)!.status).toBe(409)
+        expect(readFileSync(main, 'utf8')).toBe(before)
+        continue
+      }
       const at = placement(list().proposals.find((one) => one.id === p.id)!, before, '\n')!
       const reading = changesBetween(before.slice(at.from, at.to), at.replacement).map((s) => s.new).join('')
       const now = list().proposals
@@ -357,6 +366,8 @@ describe('what 2.24 kept', () => {
       expect(answerAt('POST', '/api/proposal', new URLSearchParams({ epic: EPIC, project }), { id: p.id, decision: 'accept', seen }, TICKET)!.status).toBe(200)
       expect(readFileSync(main, 'utf8')).toBe(before.slice(0, at.from) + reading + before.slice(at.to))
     }
+    expect(left).toEqual(['agents want'])
+    expect(list().proposals.find((one) => one.asked?.find === 'agents want')!.held).toBe('gone')
     writeFileSync(store, kept)
   })
 })
