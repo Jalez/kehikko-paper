@@ -6,7 +6,8 @@ import { Decoration, EditorView, WidgetType, keymap, type DecorationSet, type Vi
 import CodeMirror, { ExternalChange, type ReactCodeMirrorRef } from '@uiw/react-codemirror'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 
-import { changesBetween, rewrapped, surroundings } from '../../latex/changes.ts'
+import { rewrapped, surroundings } from '../../latex/changes.ts'
+import { DRAWN, diffClass, piecesOf, segmentsOf, unseen } from './drawn.ts'
 
 /**
  * The `.tex` file, in an editor.
@@ -78,6 +79,10 @@ export interface EditorProps {
   suggestions?: readonly InlineSuggestion[]
   /** The author's drafts of suggested text, by suggestion id: read when a field is drawn, written as it is typed. */
   drafts?: Map<string, string>
+  /** The author typed in a suggestion's box: their words for it, as `drafts` holds them now. */
+  onDraft?(id: string, text: string): void
+  /** Text or changes from outside are about to be drawn in it. */
+  onRedraw?(): void
   /** Put the edit box of a suggestion away. What was typed in it is kept. */
   onCloseBox?(id: string): void
   /** Accept change / Cancel change on a tag: answers THAT suggestion (its group, by stop key), not the current one. `confirm` is said by the second press that deletes a new file. */
@@ -131,6 +136,8 @@ export interface EditorProps {
 export interface EditorControl {
   /** All of these, in one transaction: one step of undo. Offsets into the text as it is now. */
   replace(changes: readonly { from: number; to: number; insert: string }[]): void
+  /** Keep the row that is at the top of what is in sight where it is, for a moment, whatever comes or goes above it. Nothing when the top is in another editor, or none of it is in sight. */
+  hold(): void
 }
 
 /** The height, in pixels, of the boundary label that lies over the top of the column: a row put at the top is put under it. */
@@ -269,6 +276,12 @@ function paintCheck(tag: Element, one: InlineSuggestion): void {
 /** The suggested words an author's draft was begun on, by suggestion id: what is suggested may be other words by now. */
 const draftedOn = new Map<string, string>()
 
+/** Keep the author's words for a suggestion that reads `suggested` while they type them. From its box here, and from the list's. */
+export function keepDraft(drafts: Map<string, string>, id: string, text: string, suggested: string): void {
+  if (!drafts.has(id)) draftedOn.set(id, suggested)
+  drafts.set(id, text)
+}
+
 /**
  * The edit the caret has been put in, by suggestion id. Once per edit: a box is
  * drawn again whenever its line is (a click on another line does it), and one
@@ -346,8 +359,7 @@ class ProposedWidget extends WidgetType {
     area.value = on.drafts.get(one.id) ?? one.replacement
     area.rows = Math.min(10, Math.max(1, area.value.split('\n').length))
     area.addEventListener('input', () => {
-      if (!on.drafts.has(one.id)) draftedOn.set(one.id, one.replacement)
-      on.drafts.set(one.id, area.value)
+      keepDraft(on.drafts, one.id, area.value, one.replacement)
       on.draft(one.id, area.value)
       for (const mark of area.ownerDocument.querySelectorAll<HTMLElement>(`[data-sugg-tag="${CSS.escape(one.id)}"] .cm-sugg-adj`)) {
         mark.hidden = area.value === one.proposed && !one.adjusted
@@ -402,9 +414,6 @@ class ProposedWidget extends WidgetType {
   }
 }
 
-/** Words that are nothing but space, as something to see. */
-const unseen = (text: string): string => (text.trim() ? '' : text.replace(/\n[^\S\n]*\n\s*/g, '\u00b6').replace(/\n/g, '\u21b5').replace(/\s/g, '\u2423'))
-
 /**
  * Words the document does not hold, where they were or would be: what a
  * suggestion adds, and what is gone from a file. `del` and `ins`, so that it is
@@ -430,11 +439,11 @@ class WordsWidget extends WidgetType {
   }
   toDOM(): HTMLElement {
     const { one, on, text, how } = this
-    const el = document.createElement(how === 'gone' ? 'del' : 'ins')
-    el.className = `${diffClass(how, one)}${this.beside ? ' cm-diff-beside' : ''}`
+    const el = document.createElement(DRAWN[how].tag)
+    el.className = diffClass(how, this.beside, one.current)
     el.setAttribute('data-sugg', one.id)
     el.setAttribute(`data-sugg-${how}`, one.id)
-    el.setAttribute('aria-roledescription', how === 'gone' ? 'removed' : 'added')
+    el.setAttribute('aria-roledescription', DRAWN[how].says)
     el.textContent = unseen(text) || text
     /* As in `ProposedWidget`: a press here is a press on the passage. */
     el.addEventListener('mousedown', (event) => {
@@ -447,8 +456,6 @@ class WordsWidget extends WidgetType {
     return true
   }
 }
-
-const diffClass = (how: 'gone' | 'come', one: InlineSuggestion) => `cm-diff-${how}${one.current ? ' cm-sugg-current' : ''}`
 
 /** The tag whose Accept had the focus when it was about to be drawn anew. */
 let refocus: string | null = null
@@ -881,30 +888,24 @@ function buildSuggestions(doc: Text, on: Suggesting): DecorationSet {
       if (!plain) {
         whereIs ??= surroundings(doc.toString())
         const here = doc.sliceString(from, to)
-        const staged = one.kind === 'staged'
-        const segments = staged ? changesBetween(here, one.replacement, whereIs(from)) : changesBetween(one.replacement, here, whereIs(from))
+        const side = one.kind === 'staged' ? 'staged' : 'disk'
+        const segments = segmentsOf(side, here, one.replacement, whereIs(from))
         const wraps = rewrapped(segments)
         if (wraps) drawn = { ...one, wraps }
         let at = from
-        for (const part of segments) {
-          /* What the document holds of it is marked; what it does not is put in, the old before the new. */
-          const held = staged ? part.old : part.new
-          const other = staged ? part.new : part.old
-          const end = at + held.length
-          if (!part.same) {
-            const [is, isNot] = staged ? (['gone', 'come'] as const) : (['come', 'gone'] as const)
-            if (held) {
-              ranges.push(
-                Decoration.mark({ tagName: is === 'gone' ? 'del' : 'ins', class: diffClass(is, one), attributes: { 'data-sugg': one.id, [`data-sugg-${is}`]: one.id, 'aria-roledescription': is === 'gone' ? 'removed' : 'added' } }).range(at, end),
-              )
-              /* A line break has no width of its own to be marked. */
-              if (held.includes('\n') && unseen(held)) ranges.push(Decoration.widget({ widget: new WordsWidget(one, on, held, is), side: -1 }).range(at))
-            }
-            if (other) {
-              ranges.push(Decoration.widget({ widget: new WordsWidget(one, on, other, isNot, held !== ''), side: staged ? 1 : -1 }).range(staged ? end : at))
-              extra += other.length
-              breaks += other.split('\n').length - 1
-            }
+        /* What the document holds of it is marked; what it does not is put in, the old before the new. */
+        for (const { how, text, held, beside } of piecesOf(side, segments)) {
+          const end = held ? at + text.length : at
+          if (how !== 'same' && held) {
+            ranges.push(
+              Decoration.mark({ tagName: DRAWN[how].tag, class: diffClass(how, false, one.current), attributes: { 'data-sugg': one.id, [`data-sugg-${how}`]: one.id, 'aria-roledescription': DRAWN[how].says } }).range(at, end),
+            )
+            /* A line break has no width of its own to be marked. */
+            if (text.includes('\n') && unseen(text)) ranges.push(Decoration.widget({ widget: new WordsWidget(one, on, text, how), side: -1 }).range(at))
+          } else if (how !== 'same') {
+            ranges.push(Decoration.widget({ widget: new WordsWidget(one, on, text, how, beside), side: side === 'staged' ? 1 : -1 }).range(at))
+            extra += text.length
+            breaks += text.split('\n').length - 1
           }
           at = end
         }
@@ -996,7 +997,7 @@ const marksField = StateField.define<DecorationSet>({
  */
 let releaseHold: (() => void) | null = null
 
-function holdPlace(view: EditorView, offset: number, margin: number | 'center', column: boolean, until = 12_000): void {
+function holdPlace(view: EditorView, place: number | (() => number), margin: number | 'center', column: boolean, until = 12_000): () => void {
   /* One place is held at a time: going anywhere else (another jump lands) lets go of this one. */
   releaseHold?.()
   const scroller: HTMLElement = (column ? view.dom.closest<HTMLElement>('[data-source-column]') : null) ?? view.scrollDOM
@@ -1015,6 +1016,7 @@ function holdPlace(view: EditorView, offset: number, margin: number | 'center', 
   const step = () => {
     if (stopped || !view.dom.isConnected) return stop()
     if (performance.now() - started >= glide) {
+      const offset = typeof place === 'number' ? place : Math.min(place(), view.state.doc.length)
       const row = view.coordsAtPos(offset, 1)
       const box = scroller.getBoundingClientRect()
       if (row && box.height > 0) {
@@ -1031,9 +1033,13 @@ function holdPlace(view: EditorView, offset: number, margin: number | 'center', 
     requestAnimationFrame(step)
   }
   requestAnimationFrame(step)
+  return stop
 }
 
-export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScrolled, mark, problems, theme, suggestions, drafts, onCloseBox, onAnswerSuggestion, onWhy, onVersion, onPickSuggestion, onPlace, onEditSuggestion, onArmedKey, onDisarm, onStopEditing, embedded, landed, memory }: EditorProps) {
+/** How long a row is kept where it is after something was drawn round it: an editor measures what it drew a frame or two later. */
+const STILL_MS = 800
+
+export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScrolled, mark, problems, theme, suggestions, drafts, onDraft, onRedraw, onCloseBox, onAnswerSuggestion, onWhy, onVersion, onPickSuggestion, onPlace, onEditSuggestion, onArmedKey, onDisarm, onStopEditing, embedded, landed, memory }: EditorProps) {
   const ref = useRef<ReactCodeMirrorRef>(null)
   const scrolled = useRef(onScrolled)
   scrolled.current = onScrolled
@@ -1047,6 +1053,12 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
   placing.current = onPlace
   const edited = useRef(onEditSuggestion)
   edited.current = onEditSuggestion
+  const redrawn = useRef(onRedraw)
+  redrawn.current = onRedraw
+  /* The row kept where it is (`hold`), as an offset that follows the text, and what lets go of it. */
+  const still = useRef<{ offset: number; margin: number; stop: () => void } | null>(null)
+  const draftNow = useRef(onDraft)
+  draftNow.current = onDraft
   const closed = useRef(onCloseBox)
   closed.current = onCloseBox
   const answered = useRef(onAnswerSuggestion)
@@ -1126,6 +1138,7 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
       EditorView.updateListener.of((update: ViewUpdate) => {
         const kept = remembered.current
         if (kept && (update.docChanged || update.selectionSet)) kept.state.set(kept.key, update.state)
+        if (update.docChanged && still.current) still.current.offset = update.changes.mapPos(still.current.offset, 1)
         if (update.docChanged && !update.transactions.some((tr) => tr.annotation(ExternalChange))) typedAt.current = Date.now()
         if (!update.selectionSet && !update.docChanged) return
         const main = update.state.selection.main
@@ -1193,6 +1206,7 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
     if (!view) return
     const now = view.state.doc.toString()
     if (now === value || Date.now() - typedAt.current < 500) return
+    redrawn.current?.()
     const room = Math.min(now.length, value.length)
     let a = 0
     while (a < room && now.charCodeAt(a) === value.charCodeAt(a)) a++
@@ -1217,11 +1231,33 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
         if (!view) return
         view.dispatch({ changes: changes.map((one) => ({ from: one.from, to: one.to, insert: one.insert })) })
       },
+      hold() {
+        const view = ref.current?.view
+        if (!view) return
+        const scroller: HTMLElement = (embedded ? view.dom.closest<HTMLElement>('[data-source-column]') : null) ?? view.scrollDOM
+        const box = scroller.getBoundingClientRect()
+        if (box.height === 0) return
+        const own = view.dom.getBoundingClientRect()
+        if (embedded && (own.top > box.top + 1 || own.bottom <= box.top)) return
+        /* Held already: where it is this moment may be on its way back. */
+        const at = still.current
+        if (at && releaseHold === at.stop) {
+          at.stop = holdPlace(view, () => at.offset, at.margin, embedded === true, STILL_MS)
+          return
+        }
+        const lid = embedded ? EMBED_TOP : 0
+        const offset = view.posAtCoords({ x: view.contentDOM.getBoundingClientRect().left + 1, y: box.top + lid + 1 }, false)
+        const row = view.coordsAtPos(offset, 1)
+        if (!row) return
+        const kept = { offset, margin: row.top - box.top, stop: () => {} }
+        still.current = kept
+        kept.stop = holdPlace(view, () => kept.offset, kept.margin, embedded === true, STILL_MS)
+      },
     })
     return () => {
       control.delete(at)
     }
-  }, [memory?.control, memory?.key])
+  }, [memory?.control, memory?.key, embedded])
 
   /* Suggestions are decorations over the text, set after `value` for the same
      reason marks are, and mapped through typing by the editor itself — so a
@@ -1235,7 +1271,7 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
     answer: (key, decision, confirm, reason, asFiled) => answered.current?.(key, decision, confirm, reason, asFiled),
     place: (id, by) => placing.current?.(id, by),
     edit: (id) => edited.current?.(id),
-    draft: () => {},
+    draft: (id, text) => draftNow.current?.(id, text),
     why: (id, text) => whyNow.current?.(id, text),
     version: (key) => versionNow.current?.(key),
     stopEditing: () => stopped.current?.(),
@@ -1251,6 +1287,7 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
   useEffect(() => {
     const view = ref.current?.view
     if (!view) return
+    redrawn.current?.()
     view.dispatch({ effects: setSuggestions.of(suggesting(view, suggestions ?? [], forDrafts)) })
   }, [suggestions, forDrafts, value])
   /* What the editor is to draw when it comes into being: an editor mounted

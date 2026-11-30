@@ -978,6 +978,27 @@ describe('the footer the host draws', () => {
   })
 })
 
+describe('the list of every change', () => {
+  test('has those in the files shown, follows the pick, and says nothing of it but where it leaves none', async () => {
+    const change = (id: string, file: string) => ({ id, file, from: 1, to: 3, text: 'old', was_text: 'new', was: 'h', why: '', by: 'changed on disk', at: 1, kind: 'disk' })
+    waiting = [change('d-1', 'main.tex'), change('d-2', 'main.tex'), change('d-3', 'chapters/design.tex')]
+    const canvas = await framed(PARTS())
+    canvas.post({ type: MESSAGE.PRESS, protocol: PROTOCOL, id: 'press-list', item: 'pane', value: 'changes' })
+    const rows = () => [...document.querySelectorAll('[data-change-row]')].map((el) => el.getAttribute('data-change-row'))
+    await waitFor(() => expect(rows().sort()).toEqual(['d-1', 'd-2', 'd-3']))
+    canvas.context(PARTS('the-design'))
+    await waitFor(() => expect(rows()).toEqual(['d-3']))
+    expect(document.querySelector('[data-changes-count]')!.textContent).toBe('1 change')
+    expect(saysOutside()).toBe(false)
+    canvas.context(PARTS('the-method'))
+    await waitFor(() => expect(rows()).toEqual([]))
+    expect(document.querySelector('[data-changes-count]')!.textContent).toBe('No change is waiting in the files shown.')
+    expect(saysOutside()).toBe(false)
+    canvas.context(PARTS())
+    await waitFor(() => expect(rows()).toHaveLength(3))
+  })
+})
+
 describe('the host’s Inbox: what is waiting for the person', () => {
   const change = (id: string, file: string) => ({ id, file, from: 1, to: 3, text: 'old', was_text: 'new', was: 'h', why: '', by: 'changed on disk', at: 1, kind: 'disk' })
   const activity = () => {

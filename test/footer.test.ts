@@ -137,7 +137,7 @@ describe('the header, beside a footer', () => {
     expect(find(header, 'sg-prev')).toBeDefined()
     expect(find(header, 'sg-baseline')).toBeDefined()
     expect(find(header, 'log')!.label).toBe('Compile log · 2 warnings')
-    expect((find(header, 'pane')!.options as { label: string }[]).map((one) => one.label)).toEqual(['Source · 2 suggested', 'PDF · the last compile failed'])
+    expect((find(header, 'pane')!.options as { label: string }[]).map((one) => one.label)).toEqual(['Source · 2 suggested', 'Changes', 'PDF · the last compile failed'])
   })
 
   test('with one, every readout is the footer’s and not said twice', () => {
@@ -149,6 +149,6 @@ describe('the header, beside a footer', () => {
     expect(find(footed, 'sg-baseline')).toBeUndefined()
     expect(find(footed, 'sg-accept')).toBeDefined()
     expect(find(footed, 'log')!.label).toBe('Compile log')
-    expect((find(footed, 'pane')!.options as { label: string }[]).map((one) => one.label)).toEqual(['Source', 'PDF'])
+    expect((find(footed, 'pane')!.options as { label: string }[]).map((one) => one.label)).toEqual(['Source', 'Changes', 'PDF'])
   })
 })

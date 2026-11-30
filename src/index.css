@@ -804,6 +804,102 @@ del.cm-diff-beside {
   overflow-wrap: anywhere;
 }
 
+/* The list of every change (`changes-pane.tsx`). What differs is drawn as in the source, by the same classes. */
+.change-card {
+  border-bottom: 1px solid var(--border);
+}
+.change-version + .change-version {
+  border-top: 1px dashed var(--border);
+}
+.change-row {
+  min-width: 0;
+  padding: 0.3rem 0.5rem 0.4rem;
+  border-left: 3px solid transparent;
+  scroll-margin: 0.25rem;
+  overflow-wrap: anywhere;
+}
+.change-row + .change-row {
+  border-top: 1px dotted var(--border);
+}
+/* The current row: a bar and a ground, and the ring while the focus is on it. */
+.change-row[aria-current='true'] {
+  border-left-color: var(--pencil);
+  background: color-mix(in oklch, var(--muted-foreground, gray) 7%, transparent);
+}
+.change-row:focus-visible {
+  outline: 2px solid var(--pencil);
+  outline-offset: -2px;
+}
+.change-where {
+  color: var(--muted-foreground);
+}
+.change-diff {
+  margin: 0.15rem 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.change-diff > * {
+  unicode-bidi: isolate;
+}
+.change-around {
+  color: var(--muted-foreground);
+}
+.change-words {
+  overflow-wrap: anywhere;
+}
+.change-notes {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.6rem;
+}
+.change-notes > * {
+  min-width: 0;
+}
+.change-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.2rem 0;
+}
+.change-button {
+  font: inherit;
+  max-width: 100%;
+  padding: 0 0.35rem;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.change-button[aria-pressed='true'] {
+  background: color-mix(in oklch, currentColor 16%, transparent);
+}
+.change-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.change-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+.change-accept {
+  color: var(--arrived);
+  background: color-mix(in oklch, var(--arrived) 10%, transparent);
+}
+.change-decline {
+  color: var(--gone);
+  background: color-mix(in oklch, var(--gone) 10%, transparent);
+}
+[data-changes][aria-busy='true'] .change-button {
+  opacity: 0.6;
+}
+.change-row .cm-sugg-edit {
+  min-width: 0;
+}
+
 /*
  * The container's background off (Settings › Appearance; protocol 2.82.0, `data-kehikot-background`
  * on <html>, put there by the protocol's client): the source editor and the grey behind the PDF's
