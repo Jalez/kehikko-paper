@@ -145,6 +145,31 @@ describe('what it is measured on', () => {
     await until(() => list().together?.state === 'ok')
   })
 
+  test('nor is one that an earlier one leaves out of date: it would not be written', async () => {
+    on()
+    /* They touch, and the second quotes what the first changes. Alone, the second does not compile. */
+    const first = propose('Design of the study', 'Design of a plan', { agent: 'a' })
+    const second = propose('the study}', 'the study{}', { agent: 'b' })
+    expect((await settled(first.id)).state).toBe('ok')
+    expect((await settled(second.id)).state).toBe('breaks')
+    expect(await until(() => list().together?.state === 'ok')).toBe(true)
+    expect(decide(first.id, 'accept').status).toBe(200)
+    expect(decide(second.id, 'accept', { anyway: true }).status).toBe(409)
+    expect(at.disk()).toContain('\\section{Design of a plan}')
+  }, 15000)
+
+  test('one that is only beside what an earlier one changes, and still whole, is in “all of them”', async () => {
+    on()
+    const close = propose('the study, said', 'the study}, said', { agent: 'a' })
+    const open = propose('words about the study', '{words about the study', { agent: 'b' })
+    expect((await settled(close.id)).state).toBe('breaks')
+    expect((await settled(open.id)).state).toBe('breaks')
+    expect(await until(() => list().together?.state === 'ok')).toBe(true)
+    expect(decide(close.id, 'accept', { anyway: true }).status).toBe(200)
+    expect(decide(open.id, 'accept', { anyway: true }).status).toBe(200)
+    expect(at.disk()).toContain('Some {words about the study}, said plainly.')
+  }, 15000)
+
   test('a chapter main.tex pulls in is checked; a file of another build is not, and is told why', async () => {
     on()
     at.write('submission.tex', '\\documentclass{article}\n\\begin{document}\nThe other one.\n\\end{document}\n')

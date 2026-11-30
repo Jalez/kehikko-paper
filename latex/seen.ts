@@ -47,3 +47,19 @@ export function allSeen(needed: readonly Proposal[], seen: unknown): boolean {
 
 /** What the person is told when it did not. */
 export const LOOK_AGAIN = 'That changed while it was on the screen, so nothing was answered. It is shown as it is now: look at it again.'
+
+const BEHIND = 'quote words this changed and are out of date'
+const BEHIND_ONE = 'quotes words this changed and is out of date'
+
+/** What an accept left out of date, in words: `named` is each of them. Said with the answer, rather than left to be noticed. */
+export function outOfDateBecause(named: readonly string[]): string {
+  if (!named.length) return ''
+  return named.length === 1
+    ? `One other suggestion ${BEHIND_ONE}: ${named[0]}. It is kept and listed, and is not accepted as it is.`
+    : `${named.length} other suggestions ${BEHIND}: ${named.join('; ')}. They are kept and listed, and are not accepted as they are.`
+}
+
+/** Whether an answer says that, so that the page does not say something of less account over it. */
+export function leftBehind(said: string): boolean {
+  return said.includes(BEHIND) || said.includes(BEHIND_ONE)
+}
