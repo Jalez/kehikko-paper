@@ -27,7 +27,8 @@ import { installer } from './compile/install.ts'
 import type { PieceId } from './compile/toolchain.ts'
 import { MAX_EDIT_BYTES, bytesOf } from './latex/edit.ts'
 import { plainText, spanOf } from './latex/parse.ts'
-import { propose, droppedBecause } from './latex/propose.ts'
+import { changeSaid, lostBetween, type Lost } from './latex/kept.ts'
+import { propose, droppedBecause, refile } from './latex/propose.ts'
 import { ID, MANIFEST, VERSION } from './manifest.ts'
 import { vouched } from './stale.ts'
 import { digestReasons } from './tell.ts'
@@ -539,6 +540,39 @@ function annotationsOf(name: string): { readOnlyHint: boolean; destructiveHint: 
   return { readOnlyHint: reads, destructiveHint: DESTRUCTIVE.has(name), idempotentHint: reads || name === 'withdraw_edit' || name === 'explain_change', openWorldHint: false }
 }
 
+/** The `deletes` argument: only an explicit true, whichever way a client spells a boolean. */
+const meansDeletes = (value: unknown): boolean => value === true || value === 'true'
+
+const DELETES_ARG = {
+  type: 'boolean',
+  description:
+    'Optional. Say true only when you mean to delete text your earlier version of this suggestion left in place. '
+    + 'Without it such a revision is refused, and the refusal lists what would go.',
+}
+
+/** What a revision would take away, as the refusal and the taken revision both say it. */
+function lostSaid(lost: Lost): string {
+  const what = lost.text.length ? `: ${lost.text.map((one) => JSON.stringify(one)).join(', ')}` : ''
+  return `${what}${lost.braces ? `${what ? '; and it' : ': it'} leaves a brace { or } unbalanced` : ''}`
+}
+
+/**
+ * Why a revision is not taken: it would delete what the version before it kept.
+ * Carries that version whole, because the mistake this answers is having seen
+ * only the part of it that differs (#90).
+ */
+function notRevised(lost: Lost, earlier: { find: string; replace: string }, change: string): string {
+  return [
+    `Not revised. replace takes the place of the WHOLE find text, and this one would also delete text the suggestion `
+      + `so far leaves in the paper${lostSaid(lost)}.`,
+    'Nothing has changed: the suggestion waits as it was. In full (JSON strings) it is',
+    `  find: ${JSON.stringify(earlier.find)}`,
+    `  replace: ${JSON.stringify(earlier.replace)}`,
+    'Send the whole passage with your new words in it. If you do mean to delete that text (or to reword or move it), send the same call with deletes: true.',
+    `What this call would have made of it. ${change}`,
+  ].join('\n')
+}
+
 const TOOLS: Record<string, { description: string; schema: object; run: ToolCall }> = {
   list_papers: {
     description:
@@ -735,7 +769,9 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       + 'green, your reason beside it — with Accept and Reject, and the file is untouched until they accept. Name '
       + 'the text to replace rather than a byte range, and give enough of it to be unique in the file: the exact '
       + 'source, as read_source shows it, including the line break if it wraps. It is source, so LaTeX markup is '
-      + 'welcome on both sides — a citation, a label, a table row. Keep one suggestion to one change a person can '
+      + 'welcome on both sides — a citation, a label, a table row. replace takes the place of ALL of find, so whatever '
+      + 'of find is not in replace is deleted; the answer shows the resulting change, with everything removed named: '
+      + 'read it, and revise at once if it removes what you did not mean. Keep one suggestion to one change a person can '
       + 'judge at a glance; several small ones are answered faster than one large one. A suggestion the person '
       + 'declined may carry their reason, shown by list_proposals: read it before proposing the same change again. '
       + 'When the person has answered all your suggestions on a file, your session is sent one summary of what '
@@ -747,7 +783,8 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         epic: { type: 'string', description: 'e.g. modes-are-modules' },
         file: { type: 'string', description: 'e.g. main.tex or chapters/wire.tex. Defaults to main.tex.' },
         find: { type: 'string', description: 'The exact text to replace. Must appear exactly once in that file.' },
-        replace: { type: 'string', description: 'What goes there. Empty deletes it.' },
+        replace: { type: 'string', description: 'What goes there, for the whole of find: repeat what stays. Empty deletes it.' },
+        deletes: DELETES_ARG,
         why: { type: 'string', description: 'One sentence the reader sees beside the change, saying why.' },
         agent: {
           type: 'string',
@@ -849,6 +886,12 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       })
       if (own.length) {
         const [lead, ...extra] = own
+        /* Said again with less: what its own pending versions leave in the paper stays there, unless it says
+           otherwise. Other words in the place of words are what saying it again is for, and go through. */
+        const lost = lostByFolding(source, was, own, { find, replace, first })
+        if (lost && (lost.shrinks || lost.braces) && !meansDeletes(args.deletes)) {
+          return notRevised(lost, lead!.asked ?? { find: lead!.was_text, replace: lead!.text }, changeSaid(file, source, find, replace))
+        }
         const revised = reviseByFiler(
           named.project,
           epic,
@@ -863,6 +906,8 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
           return [
             `Revised ${revised.id} (was pending): your new suggestion touched words your earlier one already covered, so it replaced that one `
               + `instead of standing beside it (revision ${revised.revisions}). Same filer: ${filer === 'an agent' ? 'no agent name given, so every caller without one counts as one filer' : `agent "${filer}"`}.`,
+            ...(lost ? [`It also deletes text your earlier version left in place${lostSaid(lost)}.`] : []),
+            changeSaid(file, source, find, replace),
             `Revision token: ${issued.token}`,
             'Keep that token. The earlier one still works as well. Nothing is written until the person accepts it.',
           ].join('\n')
@@ -900,6 +945,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
             : `Shares a passage with ${t.id}: you quoted overlapping text, but the two change different words, so both can apply. If you meant this to replace ${t.id}, revise_edit it instead.`,
         )
       }
+      lines.splice(1, 0, changeSaid(file, source, find, replace))
       if (group) lines.push(`Group "${group}": the reader answers every suggestion in the group together.`)
       return lines.join('\n')
     },
@@ -916,7 +962,10 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
     description:
       'Revise a suggestion you filed with propose_edit, while it is still pending: new replace text and/or a new '
       + 'why, keeping its id. Needs the revision token propose_edit returned. The find text is fixed — a different '
-      + 'find is a new suggestion. The reader sees it marked as revised. Refused, with the reason, if it was '
+      + 'find is a new suggestion. replace takes the place of the WHOLE find you filed, not of the words that were '
+      + 'shown as changed: start from the stored find and replace, which list_proposals prints in full, and send the '
+      + 'whole passage. A revision that would delete text of the paper your suggestion so far keeps is refused, '
+      + 'naming that text, unless you pass deletes: true. The answer shows the resulting change. The reader sees it marked as revised. Refused, with the reason, if it was '
       + 'already accepted, rejected or withdrawn, or the token is not its own. This cannot accept anything.',
     schema: {
       type: 'object',
@@ -925,7 +974,11 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         epic: { type: 'string', description: 'Optional; the suggestion is found by id within the project.' },
         id: { type: 'string', description: 'The id propose_edit returned.' },
         token: { type: 'string', description: 'The revision token propose_edit returned for that id.' },
-        replace: { type: 'string', description: 'The new text that goes where find is. Empty deletes it.' },
+        replace: {
+          type: 'string',
+          description: 'The new text for the whole of the stored find, everything that stays included. Empty deletes it all, and needs deletes: true.',
+        },
+        deletes: DELETES_ARG,
         why: { type: 'string', description: 'The new one-sentence reason.' },
       },
       required: ['project', 'id', 'token'],
@@ -946,6 +999,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       const { epic } = found
       /* Measure against the disk first, so a revision is made against the file as it is. */
       settled(named.project, epic)
+      let lost = null as Lost | null
       const made = reviseOne(named.project, epic, id, token, (current) => {
         if (!hasReplace) return { ...current, why: why || current.why }
         if (!current.asked) return { refuse: 'This suggestion carries no quoted text, so its words cannot be revised. File a new one.' }
@@ -959,6 +1013,14 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         if (source === null || !was) return { refuse: `${current.file} can no longer be read, so the suggestion cannot be measured.` }
         const worked = propose(source, current.asked.find, replace)
         if ('why' in worked) return { refuse: worked.why }
+        const at = source.indexOf(current.asked.find)
+        const outside = source.slice(0, at) + source.slice(at + current.asked.find.length)
+        /* Any of it, however much comes in its place: the caller does not send find here, so this is the one
+           place it can have forgotten what else was in it. */
+        lost = lostBetween(current.asked.find, current.asked.replace, replace, outside)
+        if (lost && !meansDeletes(args.deletes)) {
+          return { refuse: notRevised(lost, current.asked, changeSaid(current.file, source, current.asked.find, replace)) }
+        }
         const mates = groupOf(named.project, epic, current).filter((p) => p.id !== current.id)
         if (mates.some((p) => p.from < worked.to && worked.from < p.to)) {
           return { refuse: 'That would cover the same words as another suggestion in its group, so the group could not apply as a whole.' }
@@ -976,10 +1038,14 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         }
       })
       if (!made.ok) return made.why
-      return (
+      const asked = made.proposal.asked
+      const source = asked ? readSource(epic, made.proposal.file, named.project) : null
+      return [
         `Revised ${made.proposal.id} (revision ${made.proposal.revisions}). It stays pending under the same id and `
-        + 'the reader sees it marked as revised. Nothing is written until the person accepts it.'
-      )
+          + 'the reader sees it marked as revised. Nothing is written until the person accepts it.',
+        ...(lost ? [`It also deletes text your earlier version left in place${lostSaid(lost)}.`] : []),
+        ...(asked && source !== null ? [changeSaid(made.proposal.file, source, asked.find, asked.replace)] : []),
+      ].join('\n')
     },
   },
 
@@ -1033,8 +1099,9 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       'Every change on one paper that the person has not answered yet: suggestions filed with propose_edit '
       + '(kind staged: the file is untouched until they accept) and changes found in the files themselves '
       + '(kind disk: somebody edited the .tex directly; kind new or deleted for a whole file). Each line has the '
-      + 'id, the file, the change as old -> new, the reason, and kind, order and state in brackets; a state of '
-      + '"out of date" says the quoted text changed since it was suggested. A change that is not here was '
+      + 'id, the file, the change as old -> new, the reason, and kind, order and state in brackets. old -> new is '
+      + 'only the words that differ. Under a suggestion are the stored find and replace in full, as JSON strings: '
+      + 'revise_edit replaces all of that find, so start from that replace. A state of "out of date" says the quoted text changed since it was suggested. A change that is not here was '
       + 'accepted, declined, withdrawn or taken in by Auto accept; the latest answered ones follow, and a declined '
       + 'one carries the person\'s reason when they gave one (reason: "…"), which you should read before proposing '
       + 'that change again. Suggestions are kept on this machine and survive a restart of this server.',
@@ -1081,7 +1148,10 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
           p.group ? `group: ${p.group}` : '',
           kind !== 'staged' && !p.why ? 'no reason yet: explain_change attaches one' : '',
         ].filter(Boolean)
-        return `${p.id}\t${p.file}\t${change}\t${p.why}\t(${extras.join(', ')})`
+        const line = `${p.id}\t${p.file}\t${change}\t${p.why}\t(${extras.join(', ')})`
+        /* The whole pair as stored, never the narrowed middle: a revision replaces all of it (#90). */
+        if (kind !== 'staged' || !p.asked) return line
+        return [line, `  find: ${JSON.stringify(p.asked.find)}`, `  replace: ${JSON.stringify(p.asked.replace)}`].join('\n')
       })
       return [...(gone ? [gone] : []), ...lines, ...recent, ...auto].join('\n')
     },
@@ -1127,6 +1197,39 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       return `Recorded the reason of ${id}. The person sees it beside the change.`
     },
   },
+}
+
+/**
+ * What filing `next` in the place of the filer's own pending suggestions would
+ * take from the paper that they leave in it.
+ *
+ * Several are measured together, over the stretch they and the new one quote:
+ * each changes its own words, and what counts as kept is what is left once all
+ * of them are in. One whose quote is no longer in the file exactly once says
+ * nothing about the file as it is, and is left out.
+ */
+function lostByFolding(
+  source: string,
+  hash: string,
+  own: readonly Proposal[],
+  next: { find: string; replace: string; first: number },
+): Lost | null {
+  const changes = own.flatMap((p) => {
+    const now = refile(p, source, hash)
+    return now && p.asked ? [{ at: source.indexOf(p.asked.find), find: p.asked.find, from: now.from, to: now.to, text: now.text }] : []
+  })
+  if (!changes.length) return null
+  const start = Math.min(next.first, ...changes.map((c) => c.at))
+  const end = Math.max(next.first + next.find.length, ...changes.map((c) => c.at + c.find.length))
+  const passage = source.slice(start, end)
+  const base = bytesOf(source.slice(0, start))
+  let earlier = Buffer.from(passage)
+  /* From the end backwards, so a splice moves nothing still to come. */
+  for (const c of [...changes].sort((x, y) => y.from - x.from)) {
+    earlier = Buffer.concat([earlier.subarray(0, c.from - base), Buffer.from(c.text), earlier.subarray(c.to - base)])
+  }
+  const later = source.slice(start, next.first) + next.replace + source.slice(next.first + next.find.length, end)
+  return lostBetween(passage, earlier.toString(), later, source.slice(0, start) + source.slice(end))
 }
 
 /**
@@ -1364,7 +1467,9 @@ function mcp(rpc: Rpc): Reply {
         'prose. If you edit the .tex directly, Paper shows every changed passage for review unless the author ' +
         'turned on Auto accept; add a reason with explain_change. propose_edit returns a revision token: to ' +
         'change or take back a suggestion while it is pending, call revise_edit or withdraw_edit with that token ' +
-        'rather than filing a replacement — they touch only your own pending suggestion and cannot accept it. ' +
+        'rather than filing a replacement — they touch only your own pending suggestion and cannot accept it. A ' +
+        'replace always takes the place of the whole find; list_proposals prints both in full, every answer shows ' +
+        'the resulting change, and a revision that would delete text the earlier one kept is refused unless it says deletes: true. ' +
         'Suggestions survive a restart; one whose quoted text changed shows as out of date. A move is an ' +
         'insertion and a deletion filed with the same group. list_proposals lists everything waiting, staged or ' +
         'on disk; a suggestion the person declined may carry their reason there. No tool here accepts or cancels a change or toggles Auto accept: those are the person\'s. It ' +
