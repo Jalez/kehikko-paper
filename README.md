@@ -909,10 +909,22 @@ How a person reaches each action:
 - **On the suggestion's tag**, next to the toggle: *Show new* / *Show old*
   (the label says what pressing it shows), then *Accept change* (green,
   `--arrived`, check) and *Cancel change* (red, `--gone`, x). They act on THAT
-  suggestion, not on the current one; in a group the tag is on the first
-  passage (*N changes*) and the buttons act on the whole group. With the edit
-  box open, *Accept change* applies the edited text (the *adjusted* mark says
-  so) and *Cancel change* rejects. One press.
+  suggestion, not on the current one. In a group EVERY place has its tag (2.23.0,
+  #90): *N changes · place 2 of 6*, with `‹` and `›` to the other places and that
+  place's own reason; the buttons at any of them act on the whole group. A tag
+  that would stand inside another suggestion's new reading stands after it, and
+  a passage longer than about a screenful (600 characters or 10 lines) has the
+  buttons at its start too. One press.
+- **While editing** (2.23.0, #90), Accept and Decline stay: *Accept as suggested*
+  takes the agent's words, *Accept my version* (beside it, with `⌘↵`) the typed
+  ones, *Decline* neither. The same stands for as long as typed words differ from
+  the suggested ones (*adjusted*), editing or not. `Esc` wherever the focus is,
+  or a click anywhere but the box, its tags and this page's own menu, leaves
+  editing: nothing is declined, and what was typed is kept and stays shown.
+  Walking on leaves it too. A box the caret goes into is being edited, however
+  it was opened, and the one being edited is the current one for the header and
+  the keys. One that can no longer be drawn (its text moved, its file is not
+  shown) stops being edited after a moment, so there is no edit out of sight.
 - **Declining with a reason** (2.19.0, #72): on an agent's suggestion (staged,
   not a change found in the files) the red button is *Decline*, and its first
   press opens a field under the tag, beside the diff ("Why? (optional)"), with
@@ -946,7 +958,7 @@ How a person reaches each action:
 
 | item | what it does | key |
 |---|---|---|
-| `sg-prev`, `sg-next` | walk the suggestions in reading order: the files as `main.tex` pulls them in (the Go menu's order), then position; a group is one stop; wraps; the label carries *2 of 5*. A stop in another file opens that file, scrolls to it and focuses it (typing in the file left is held). Under a part pick only the shown files are walked | `⌥[`, `⌥]` |
+| `sg-prev`, `sg-next` | walk the suggestions in reading order: the files as `main.tex` pulls them in (the Go menu's order), then position; a group is one decision and each of its places is gone to; wraps; the label carries *2 of 5*, and for a group *1 of 6 places* (*2 of 5 · place 1 of 6* among others). A stop in another file opens that file, scrolls to it and focuses it (typing in the file left is held). Under a part pick only the shown files are walked | `⌥[`, `⌥]` |
 | `sg-accept` | accept the current one (its group, atomically). While editing, *Accept my version*. Not pinned: the tag has *Accept change* | `⌥↵` |
 | `sg-reject` | reject the current one (its group). The file is untouched. Not pinned: the tag has *Cancel change* | `⌥⇧↵` |
 | `sg-edit` | the proposed text becomes editable in place; Accept applies the author's text. The record keeps the agent's text and reason; the commit message says it was adjusted; the reader shows *adjusted* | `⌥E` |
@@ -965,12 +977,12 @@ a time; a group is armed as a whole.
 |---|---|
 | armed, editor focused, caret in the passage | `Enter` = *Accept change*, `Esc` = *Cancel change* (same code path as the buttons; consumed, so no newline and no other Escape handling). `Shift+Enter` still inserts a newline |
 | the tag while armed | a ring on the tag, a small `⏎` keycap on *Accept change* and `Esc` on *Cancel change*, the keys in the buttons' titles and `aria-keyshortcuts`. Not armed: no keycaps |
-| edit box open (its text field) | `Enter` is a newline; `⌘↵` / `Ctrl+↵` = accept the edited text (the keycap shows it on *Accept change*); `Esc` stops editing and rejects nothing (no keycap on *Cancel change*) |
+| edit box open (its text field) | `Enter` is a newline; `⌘↵` / `Ctrl+↵` = accept the edited text (the keycap shows it on *Accept my version*); `Esc` stops editing and rejects nothing (no keycap on *Cancel change*) |
 | disarmed by | typing a character, Backspace or Delete; the caret leaving the passage (arrow keys out, a click elsewhere; arrows inside keep it); the editor losing focus; the suggestion answered, withdrawn or dropped; a file or paper switch |
 | unaffected | `⌥↵`, `⌥⇧↵`, `⌥E`, `⌥]`, `⌥[` work armed or not |
 
 The current one is the one the caret is in, else the one last walked to, and is
-drawn a little stronger. With none current, Accept and Reject are disabled and
+drawn a little stronger; the one being edited comes before both. With none current, Accept and Reject are disabled and
 say how to choose. After an answer the view moves to the next remaining
 suggestion. All of these are person-only (no `agents`). The keys are handled by
 the page (`event.code`, with the editor focused or not) and none is in the

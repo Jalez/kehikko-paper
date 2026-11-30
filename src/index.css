@@ -677,22 +677,21 @@
   border-radius: 3px;
   background: transparent;
   color: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 .cm-sugg-controls {
   display: inline-flex;
-  flex-wrap: nowrap;
+  /* A button that does not fit goes to a second line, whole. */
+  flex-wrap: wrap;
   gap: 0.3rem;
   vertical-align: baseline;
 }
-/* Only a narrow container may put the buttons on a second line. */
-@container container (max-width: 420px) {
-  .cm-sugg-controls {
-    flex-wrap: wrap;
-  }
-}
-.cm-sugg-answer {
-  white-space: nowrap;
+.cm-sugg-places {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 0.2rem;
+  align-items: baseline;
 }
 .cm-sugg-glyph {
   margin-right: 0.2rem;
@@ -705,6 +704,11 @@
 .cm-sugg-cancel {
   color: var(--gone);
   background: color-mix(in oklch, var(--gone) 10%, transparent);
+}
+/* Hidden is hidden, whatever the button's own display is. */
+.cm-sugg-answer[hidden],
+.cm-sugg-key[hidden] {
+  display: none;
 }
 .cm-sugg-key {
   margin-left: 0.3rem;

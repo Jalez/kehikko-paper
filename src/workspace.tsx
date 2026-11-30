@@ -29,7 +29,7 @@ import { pdfIsOf } from './pdf/of.ts'
 import type { PdfMark, Preview } from './pdf/pdf-view.tsx'
 import { endOfPick, placeWord, wholeWords } from './pdf/words.ts'
 import { keyOf, received } from './pointed.ts'
-import { placement, position as positionOf, stopKeyOf, stopsOf, step as stepOf } from './suggestions.ts'
+import { placement, position as positionOf, stepPlace, stopKeyOf, stopsOf, type Place } from './suggestions.ts'
 import type { InlineSuggestion } from './editor/source-editor.tsx'
 import { anchorWas, forgetAnchor, keptPlace, pdfWas, placeWas, rememberAnchor, rememberPdf, rememberPlace, rememberSaid, rememberSpot, saidWas, spotWas } from './remembered.ts'
 import { useBuild } from './use-build.ts'
@@ -1570,7 +1570,8 @@ export function Workspace({
   const nextVersion = useCallback((key: string) => {
     setShownVersion((was) => new Map(was).set(key, (was.get(key) ?? 0) + 1))
   }, [])
-  const [navigated, setNavigated] = useState<string | null>(null)
+  /* The place last walked to or pressed on: which stop, and which member of it. */
+  const [navigated, setNavigated] = useState<{ key: string; id: string } | null>(null)
   const [proposedKeys, setProposedKeys] = useState<ReadonlySet<string>>(() => new Set())
   const [editing, setEditing] = useState<string | null>(null)
   /* Armed: the stop key of the suggestion the person PRESSED on (the marked
@@ -1596,13 +1597,16 @@ export function Workspace({
   /* The one the caret is in, else the one last walked to. Compared by id, so a
      keystroke inside a passage changes nothing declared to the host. */
   const caretId = useMemo(() => {
-    const hit = placed.find(({ at }) => at !== null && selection.from >= at.from && selection.to <= at.to)
-    return hit ? hit.p.id : null
-  }, [placed, selection])
+    const hits = placed.filter(({ at }) => at !== null && selection.from >= at.from && selection.to <= at.to)
+    /* Quotes may overlap: of those the caret is in, the one walked to, or the walk would never get past it. */
+    return (hits.find(({ p }) => p.id === navigated?.id) ?? hits[0])?.p.id ?? null
+  }, [placed, selection, navigated?.id])
+  /* The one being edited is the one answered, wherever the source's own caret was left. */
+  const editedOne = editing === null ? null : (proposals.find((p) => p.id === editing) ?? null)
   const caretStop = caretId ? stopKeyOf(proposals.find((p) => p.id === caretId)!) : null
-  const currentKey = caretStop ?? (navigated !== null && stops.some((one) => one.key === navigated) ? navigated : null)
+  const currentKey = (editedOne ? stopKeyOf(editedOne) : null) ?? caretStop ?? (navigated !== null && stops.some((one) => one.key === navigated.key) ? navigated.key : null)
   const currentStop = stops.find((one) => one.key === currentKey) ?? null
-  const currentId = currentStop ? (caretId && currentStop.ids.includes(caretId) ? caretId : currentStop.lead.id) : null
+  const currentId = currentStop ? ([editing, caretId, navigated?.id].find((id) => id && currentStop.ids.includes(id)) ?? currentStop.lead.id) : null
 
   /* Armed only while its stop still exists: answered, withdrawn or dropped ends it. */
   const armedKey = armed !== null && stops.some((one) => one.key === armed) ? armed : null
@@ -1649,7 +1653,9 @@ export function Workspace({
         why: p.why,
         revisions: p.revisions ?? 0,
         count: stop.versions ? 1 : stop.members.length,
-        tag: stop.lead.id === p.id,
+        ...(stop.versions || stop.members.length < 2 ? {} : { place: stop.members.findIndex((m) => m.id === p.id) + 1 }),
+        tag: true,
+        mine: editing !== null && stop.ids.includes(editing),
         ...(stop.versions ? { versions: stop.members.length, version: stop.members.indexOf(stop.lead) + 1 } : {}),
         editing: editing === p.id,
         proposed: p.asked?.replace ?? p.text,
@@ -1663,19 +1669,38 @@ export function Workspace({
     }
   }, [placedBy, stops, proposedKeys, editing, currentKey, armedKey])
 
+  const stopsNow = useRef(stops)
+  stopsNow.current = stops
+  const proposalsNow = useRef(proposals)
+  proposalsNow.current = proposals
+  const editingNow = useRef(editing)
+  editingNow.current = editing
+  /* Out of the edit box, rejecting nothing. What was typed is kept and stays in
+     sight: the passage goes on showing it, with Accept my version beside Accept. */
+  const leaveEditing = useCallback(() => {
+    const id = editingNow.current
+    if (id === null) return
+    const one = proposalsNow.current.find((p) => p.id === id)
+    const typed = drafts.current.get(id)
+    if (one && typed !== undefined && typed !== (one.asked?.replace ?? one.text)) setProposedKeys((now) => new Set(now).add(stopKeyOf(one)))
+    setEditing(null)
+  }, [])
+
   /* The tag the person is led to by "Jump to next change" is armed once the
      editor has taken the focus: the editor being left blurs, and a blur ends
      arming, so it is set after the jump has landed. */
   const [smooth, setSmooth] = useState(0)
   const armSoon = useRef<ReturnType<typeof setTimeout> | null>(null)
   const visit = useCallback(
-    (stop: { key: string; file: string; lead: Proposal; members?: readonly Proposal[] }, options: { arm?: boolean; smooth?: boolean } = {}) => {
-      setNavigated(stop.key)
+    (stop: { key: string; file: string; lead: Proposal; members?: readonly Proposal[] }, options: { arm?: boolean; smooth?: boolean; member?: Proposal } = {}) => {
+      const member = options.member ?? stop.lead
+      setNavigated({ key: stop.key, id: member.id })
+      leaveEditing()
       wandered()
       if (options.smooth && !(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) setSmooth((n) => n + 1)
       /* The same path as Go to a section: the file is opened (what was typed in
          the one left is held, not lost), the place scrolled to and focused. */
-      go({ file: stop.file, bytes: { from: stop.lead.from, to: stop.lead.to }, focus: true })
+      go({ file: member.file, bytes: { from: member.from, to: member.to }, focus: true })
       setTab('source')
       if (armSoon.current) clearTimeout(armSoon.current)
       /* The PDF is marked at the change itself — each member's own words, and
@@ -1684,7 +1709,7 @@ export function Workspace({
          would take that mark down: for a moment that is not the person
          wandering off. */
       walkedUntil.current = Date.now() + 5000
-      setNoted(notedOf(stop, true))
+      setNoted(notedOf(stop, true, member))
       /* For a run begun with the pointer the tag is armed once the editor has taken the focus: the editor being left blurs, and a blur ends arming. */
       if (options.arm) {
         armSoon.current = setTimeout(() => {
@@ -1716,16 +1741,10 @@ export function Workspace({
       return next
     })
   }, [])
-  const stopsNow = useRef(stops)
-  stopsNow.current = stops
-  const proposalsNow = useRef(proposals)
-  proposalsNow.current = proposals
-  const editingNow = useRef(editing)
-  editingNow.current = editing
   /* Answer a stop: the current one (header, keys) or the one whose tag was
      pressed. One path; `onKey` only says which stop it is. */
   const answerCurrent = useCallback(
-    async (decision: 'accept' | 'reject', onKey?: string, confirm?: boolean, reason?: string) => {
+    async (decision: 'accept' | 'reject', onKey?: string, confirm?: boolean, reason?: string, asFiled?: boolean) => {
       const header = onKey === undefined
       const wasArmed = armedNow.current !== null
       const stop = header ? currentStop : stopsNow.current.find((one) => one.key === onKey)
@@ -1737,7 +1756,7 @@ export function Workspace({
       const replaces: Record<string, string> = {}
       for (const m of stop.members) {
         const typed = drafts.current.get(m.id)
-        if (typed !== undefined && typed !== (m.asked?.replace ?? m.text)) replaces[m.id] = typed
+        if (!asFiled && typed !== undefined && typed !== (m.asked?.replace ?? m.text)) replaces[m.id] = typed
       }
       const order = stopsNow.current.map((one) => one.key)
       if (decision === 'accept') accepted.current = true
@@ -1803,16 +1822,25 @@ export function Workspace({
   )
   const walk = useCallback(
     (by: 1 | -1) => {
-      const to = stepOf(stopsNow.current, currentKey, by)
-      if (to) visit(to)
+      const to = stepPlace(stopsNow.current, currentId, by)
+      if (to) visit(to.stop, { member: to.member })
     },
-    [currentKey, visit],
+    [currentId, visit],
+  )
+  /** The next or previous place of the group this one is in, from its own tag. */
+  const toPlace = useCallback(
+    (id: string, by: 1 | -1) => {
+      const stop = stopsNow.current.find((one) => one.ids.includes(id))
+      const to: Place | null = stop ? stepPlace([stop], id, by) : null
+      if (to) visit(to.stop, { member: to.member })
+    },
+    [visit],
   )
   /* Header → Edit: the proposed text is always a live field once the new
      reading is shown; this shows it and puts the caret in it. */
   const editCurrent = useCallback((): string | null => {
     if (editing) {
-      setEditing(null)
+      leaveEditing()
       return null
     }
     const one = proposals.find((p) => p.id === currentId)
@@ -1822,7 +1850,7 @@ export function Workspace({
     if (!one.asked) return 'That suggestion carries no quoted text to edit; accept or reject it as it is.'
     setEditing(one.id)
     return null
-  }, [editing, proposals, currentId])
+  }, [editing, proposals, currentId, leaveEditing])
   /* What was being edited is gone with the suggestion. */
   useEffect(() => {
     if (editing && !proposals.some((p) => p.id === editing)) {
@@ -1830,6 +1858,48 @@ export function Workspace({
       setEditing(null)
     }
   }, [proposals, editing])
+  /* Nor is one that is nowhere to be seen: its text moved, or the files shown
+     left it out. Given a moment, since a file and the list about it arrive apart. */
+  const editedDrawn = editing === null || [...inlineBy.values()].some((list) => list.some((one) => one.id === editing && !one.held))
+  useEffect(() => {
+    if (editedDrawn) return
+    const timer = setTimeout(leaveEditing, 1500)
+    return () => clearTimeout(timer)
+  }, [editedDrawn, leaveEditing])
+  /* Editing is left by Escape wherever the focus is, and by clicking away: never
+     a mode a person has to find the way out of (#90). On the click and not the
+     press, so that closing the box moves nothing from under the pointer. The
+     box, its own buttons and its reason are not away, nor is this page's own
+     menu, which is the header where no host draws one and has Accept my version in it. */
+  useEffect(() => {
+    if (editing === null) return
+    const key = editedOne ? stopKeyOf(editedOne) : null
+    const since = performance.now()
+    const within = (event: Event) =>
+      event.composedPath().some(
+        (el) => el instanceof Element && (el.getAttribute('data-sugg-edit') === editing || el.getAttribute('data-sugg') === editing || (key !== null && el.getAttribute('data-sugg-key') === key) || el.hasAttribute('data-header-fallback')),
+      )
+    const onClick = (event: MouseEvent) => {
+      /* The very press that began it is not a press elsewhere. */
+      if (event.timeStamp > since && !within(event)) leaveEditing()
+    }
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+      const at = event.target
+      /* Fields and menus of their own close themselves; the box leaves by its own handler. */
+      if (at instanceof Element && at.closest('[data-sugg-edit], [data-sugg-decline], [data-sugg-why], [role="menu"], [role="dialog"]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      leaveEditing()
+    }
+    document.addEventListener('click', onClick)
+    window.addEventListener('keydown', onEscape, true)
+    return () => {
+      document.removeEventListener('click', onClick)
+      window.removeEventListener('keydown', onEscape, true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, leaveEditing])
   useLayoutEffect(() => {
     setArmed(null)
     setNavigated(null)
@@ -1854,6 +1924,11 @@ export function Workspace({
   const answerNow = useRef(answerCurrent)
   answerNow.current = answerCurrent
   const onArmedKey = useCallback((decision: 'accept' | 'reject'): boolean => {
+    /* Escape while editing is out of the edit, whoever it reaches: never a decline. */
+    if (decision === 'reject' && editingNow.current !== null) {
+      leaveEditing()
+      return true
+    }
     const key = armedNow.current
     if (key === null) return false
     const at = caretNow.current
@@ -1866,18 +1941,18 @@ export function Workspace({
     const one = proposalsNow.current.find((p) => p.id === id)
     if (!one) return
     const key = stopKeyOf(one)
-    setNavigated(key)
+    setNavigated({ key, id })
     setArmed(key)
     /* The change the person pressed is the one the PDF shows, and is turned to. */
     const stop = stopsNow.current.find((s) => s.key === key)
     if (stop) {
       walkedUntil.current = Date.now() + 1500
-      setNoted(notedOf(stop, true))
+      setNoted(notedOf(stop, true, one))
     }
   }, [])
   const disarm = useCallback(() => setArmed(null), [])
-  const stopEditing = useCallback(() => {
-    if (editingNow.current) acting.current.editCurrent()
+  const editBox = useCallback((id: string) => {
+    if (editingNow.current !== id) setEditing(id)
   }, [])
   useEffect(() => {
     const on = (event: KeyboardEvent) => {
@@ -1912,7 +1987,7 @@ export function Workspace({
     footed,
     tab,
     proposals: walkable.length,
-    suggest: { stops: stops.length, position: positionOf(stops, currentKey), editing: editing !== null, busy, noMore, heard: wire.proposalsHeard },
+    suggest: { stops: stops.length, position: positionOf(stops, currentKey, currentId), editing: editing !== null, busy, noMore, heard: wire.proposalsHeard },
     jump: wire.facts.jump,
     baseline: wire.facts.readOnly ?? wire.facts.baseline?.says ?? null,
     stale: outOfDate.length,
@@ -1987,7 +2062,7 @@ export function Workspace({
           unconfined: ran?.confined === false ? NOT_CONFINED : null,
           section: shown.section ?? null,
           page: shown.page,
-          suggest: { stops: stops.length, position: positionOf(stops, currentKey), noMore },
+          suggest: { stops: stops.length, position: positionOf(stops, currentKey, currentId), noMore },
           baseline: wire.facts.readOnly ?? wire.facts.baseline?.says ?? null,
           readOnly: wire.facts.readOnly !== null,
           outOfDate: outOfDate.length,
@@ -2218,13 +2293,15 @@ export function Workspace({
         suggestions={inlineBy.get(name) ?? NO_SUGGESTIONS}
         drafts={drafts.current}
         onToggleSuggestion={toggleProposed}
-        onAnswerSuggestion={(key, decision, confirm, reason) => void answerCurrent(decision, key, confirm, reason)}
+        onAnswerSuggestion={(key, decision, confirm, reason, asFiled) => void answerCurrent(decision, key, confirm, reason, asFiled)}
+        onPlace={toPlace}
+        onEditSuggestion={editBox}
         onWhy={(id, why) => void wire.review({ action: 'why', id, why })}
         onVersion={nextVersion}
         onPickSuggestion={armOn}
         onArmedKey={onArmedKey}
         onDisarm={disarm}
-        onStopEditing={stopEditing}
+        onStopEditing={leaveEditing}
       />
     )
   }
@@ -2542,12 +2619,13 @@ const NO_PIECES: readonly { from: number; to: number }[] = []
  * each its own piece; the editor goes to the first. A member that only takes
  * text out is still a place (`from === to`).
  */
-function notedOf(stop: { file: string; lead: Proposal; members?: readonly Proposal[]; versions?: boolean }, reveal: boolean): Noted {
+function notedOf(stop: { file: string; lead: Proposal; members?: readonly Proposal[]; versions?: boolean }, reveal: boolean, at: Proposal = stop.lead): Noted {
   /* Of several versions of one passage, the one shown is the change. */
   const members = (stop.versions || !stop.members ? [stop.lead] : stop.members).filter((m) => m.file === stop.file)
-  const parts = [...members].sort((a, b) => a.from - b.from).map((m) => ({ from: m.from, to: m.to }))
+  /* The place gone to first: it is the one the PDF is turned to. */
+  const parts = [...members].sort((a, b) => Number(b.id === at.id) - Number(a.id === at.id) || a.from - b.from).map((m) => ({ from: m.from, to: m.to }))
   const lead = parts[0] ?? { from: stop.lead.from, to: stop.lead.to }
-  return { file: stop.file, from: lead.from, to: lead.to, ...(parts.length > 1 ? { parts } : {}), proposal: stop.lead.id, reveal }
+  return { file: stop.file, from: lead.from, to: lead.to, ...(parts.length > 1 ? { parts } : {}), proposal: at.id, reveal }
 }
 /** How many pieces of one change are looked for on the PDF: a burst of a hundred edits is marked at its first few dozen. */
 const MAX_PIECES = 24

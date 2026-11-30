@@ -28,10 +28,17 @@ describe('keycaps on a suggestion’s tag', () => {
     expect(cancel!.getAttribute('aria-keyshortcuts')).toBe('Escape')
     expect(tag.classList.contains('cm-sugg-armed')).toBe(true)
   })
-  test('editing: the modified Enter on Accept change, nothing on Decline', () => {
-    const [accept, cancel] = caps(draw(one({ armed: true, editing: true })))
-    expect(accept).toMatch(/⏎/)
-    expect(accept).not.toBe('⏎')
-    expect(cancel).toBeNull()
+  test('editing: the modified Enter on Accept my version, which is what it does; nothing on the others', () => {
+    const tag = draw(one({ armed: true, editing: true, mine: true }))
+    expect(caps(tag)).toEqual([null, null])
+    const own = tag.querySelector<HTMLElement>('[data-sugg-mine]')!
+    expect(own.hidden).toBe(false)
+    expect(own.querySelector('kbd')!.textContent).toMatch(/⏎/)
+    expect(own.querySelector('kbd')!.textContent).not.toBe('⏎')
+  })
+  test('not editing, nothing typed: one way to accept', () => {
+    const tag = draw(one())
+    expect(tag.querySelector<HTMLElement>('[data-sugg-mine]')!.hidden).toBe(true)
+    expect(tag.querySelector('[data-sugg-word]')!.textContent).toBe('Accept change')
   })
 })
