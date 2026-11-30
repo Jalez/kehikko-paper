@@ -122,7 +122,7 @@ export function ChangesPane(props: ChangesPaneProps) {
   const inTab = at ?? order[0] ?? null
   const [editing, setEditing] = useState<string | null>(null)
   const [declining, setDeclining] = useState<ReadonlySet<string>>(() => new Set(memory.reasons.keys()))
-  /** The reason that was just asked for: its field takes the focus, and one that is only drawn again does not. */
+  /** The row whose reason or box was just asked for: that field takes the focus, and one that is only drawn again does not. */
   const asked = useRef<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [, redraw] = useState(0)
@@ -143,6 +143,15 @@ export function ChangesPane(props: ChangesPaneProps) {
     if (rows >= room) break
     drawn.push(card)
     rows += card.changes.reduce((n, one) => n + one.members.length, 0)
+  }
+  /* A card is the same card while anything in it is: a version that arrives draws nothing anew that somebody may be writing in. */
+  const named = useRef(new Map<string, string>())
+  const names: string[] = []
+  for (const card of drawn) {
+    const had = card.changes.map((one) => named.current.get(one.key)).find((name) => name !== undefined && !names.includes(name))
+    const name = had ?? (names.includes(card.key) ? `${card.key}\0${names.length}` : card.key)
+    names.push(name)
+    for (const one of card.changes) named.current.set(one.key, name)
   }
   const more = drawn.length < cards.length
   useEffect(() => {
@@ -289,6 +298,7 @@ export function ChangesPane(props: ChangesPaneProps) {
       if (editingNow.current === id) return closeEdit(id)
       if (editingNow.current !== null) closeEdit(editingNow.current)
       now.current.onEdit(id)
+      asked.current = id
       setEditing(id)
     },
     draft: (id, text) => now.current.onDraft(id, text),
@@ -407,9 +417,9 @@ export function ChangesPane(props: ChangesPaneProps) {
           </p>
         )}
         <ol className="m-0 list-none p-0" data-changes-drawn={drawn.length} data-changes-of={cards.length}>
-          {drawn.map((card) => (
+          {drawn.map((card, i) => (
             <CardView
-              key={card.key}
+              key={names[i]}
               card={card}
               all={props.proposals}
               texts={props.texts}
@@ -451,7 +461,7 @@ interface Acts {
   answer(id: string, decision: 'accept' | 'reject', how?: AnswerHow): void
   decline(id: string, kind: NonNullable<Proposal['kind']>): void
   reason(id: string, text: string | null): void
-  /** Whether the reason's field is there because it was just asked for. Once. */
+  /** Whether a row's field is there because it was just asked for. Once. */
   entered(id: string): boolean
   edit(id: string): void
   draft(id: string, text: string): void
@@ -818,7 +828,7 @@ function EditBox({ p, text, held, acts }: { p: Proposal; text: string; held: boo
   }
   useLayoutEffect(() => {
     grow()
-    area.current?.focus()
+    if (acts.entered(p.id)) area.current?.focus()
   }, [])
   return (
     <textarea

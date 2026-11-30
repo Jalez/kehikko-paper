@@ -809,6 +809,24 @@ describe('while it is open', () => {
     await waitFor(() => expect(($('[data-change-reason]') as HTMLInputElement | null)?.value).toBe('half a rea'))
   })
 
+  test('a version of what is being edited arrives: the box, its words and its focus stay', async () => {
+    const b = propose('Another claim', 'One more claim', { agent: 'b' })
+    propose('a lsat', 'a last', { agent: 'c' })
+    await open(2)
+    click($(`[data-change-edit="${b.id}"]`))
+    const area = box(b.id)!
+    fireEvent.change(area, { target: { value: 'Mine' } })
+    /* One before it in its card: it is in the file. */
+    write(SOURCE.replace('Another claim', 'Another strong claim'))
+    propose('Another', 'Some', { agent: 'd' })
+    await hear()
+    await waitFor(() => expect(rows().length).toBeGreaterThan(2))
+    await waitFor(() => expect(all('[data-change-versions]')).toHaveLength(1))
+    expect(box(b.id) === area).toBe(true)
+    expect(document.activeElement === area).toBe(true)
+    expect(area.value).toBe('Mine')
+  })
+
   test('an answer given elsewhere takes the row away, and hands the focus on', async () => {
     const a = propose('a tpyo in', 'a typo in', { agent: 'a' })
     const b = propose('Another claim', 'One more claim', { agent: 'b' })
