@@ -3,8 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { cn } from '@/lib/utils.ts'
 
 import { EMBED_TOP } from './source-editor.tsx'
-import { leastScroll } from '../lib/scroll.ts'
-import { EditorView } from '@codemirror/view'
 
 /**
  * The paper's files, one after another, in one scrolling column.
@@ -26,6 +24,12 @@ import { EditorView } from '@codemirror/view'
  * When a region above what is on screen changes height — it was an estimate,
  * and is now measured — the scroll is moved by the difference, so the words
  * being read do not move.
+ *
+ * ## It is never scrolled to anywhere
+ *
+ * Nothing here goes to a place. A file that is gone to is made the active
+ * region (so it is drawn, wherever it is), and its editor's own one
+ * `scrollIntoView` brings the place in: CodeMirror scrolls this column for it.
  *
  * An editor that is not laid out (a hidden tab, a test DOM) has no screen to
  * be near: then only the active region is mounted, which is what the page's
@@ -89,22 +93,14 @@ function rowsOf(text: string, cols: number): number {
 export function SourceColumn({
   regions,
   active,
-  locate,
   render,
   onLabel,
   onLook,
   onCount,
-  smooth = 0,
 }: {
   regions: readonly ColumnRegion[]
   /** The region the person is in: always mounted. */
   active: string
-  /**
-   * Once per nonce, where the region is out of sight: with `at` (an offset into its text), bring that place
-   * into sight in one move — just inside the nearer edge, or with `start` to the top — measured before any
-   * scroll; without, bring the region's top in (a file opened with no place in it).
-   */
-  locate: { file: string; nonce: number; at?: number; start?: boolean } | null
   render(file: string): ReactNode
   /** The boundary was pressed. */
   onLabel(file: string): void
@@ -112,8 +108,6 @@ export function SourceColumn({
   onLook(file: string): void
   /** How many editors are mounted now: said when it changes. */
   onCount?(mounted: number): void
-  /** Changes when the next scroll should be smooth (a jump to the next change); the column goes back to instant after it. */
-  smooth?: number
 }) {
   const box = useRef<HTMLDivElement>(null)
   /** What a region measured the last time it was mounted, in pixels, label included. */
@@ -363,45 +357,6 @@ export function SourceColumn({
     if (node) sizes.current?.observe(node)
   }, [])
 
-  /* A place in a file that is out of sight is gone to in ONE move, before it
-     paints: where its row is is reckoned first — by the region's editor when
-     it has one (its own height map), else from the text — and the column is
-     scrolled so that row lands just inside the nearer edge (`leastScroll`).
-     The editor's own jump then has only the estimate's error to make good.
-     Going by way of the file's first line was the paper showing somewhere
-     else for a moment (2.26.3). A file any of which is in sight is not
-     scrolled here at all: that is the editor's to do by the least distance.
-     At once, always: a glide across chapters would pass through them all. */
-  useLayoutEffect(() => {
-    const el = box.current
-    if (!el || !locate) return
-    const section = Array.from(el.children).find((child) => (child as HTMLElement).dataset.region === locate.file) as HTMLElement | undefined
-    if (!section || inSight(el, section)) return
-    const region = regionsRef.current.find((one) => one.file === locate.file)
-    const row = locate.at === undefined ? null : rowIn(section, region?.text ?? null, locate.at, metrics.current.rowPx * metrics.current.ratio, rawOf)
-    const top = el.scrollTop
-    let next = section.offsetTop
-    if (row !== null) {
-      const y = section.offsetTop + LABEL_PX + row.top
-      next = locate.start ? y - LABEL_PX : top + leastScroll(top + LABEL_PX, top + el.clientHeight, y, y + row.height, 24)
-    }
-    el.scrollTo({ top: Math.max(0, next), behavior: 'instant' })
-    anchor.current = { file: locate.file, delta: el.scrollTop - section.offsetTop }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locate?.nonce])
-
-  /* Before the editor's own jump (a passive effect in a child) runs, so that
-     the scroll it makes is animated; instant again once it has settled. */
-  useLayoutEffect(() => {
-    const el = box.current
-    if (!smooth || !el) return
-    el.style.scrollBehavior = 'smooth'
-    const timer = setTimeout(() => {
-      el.style.scrollBehavior = ''
-    }, 900)
-    return () => clearTimeout(timer)
-  }, [smooth])
-
   const open = new Set(mounted)
   return (
     <div ref={box} data-source-column className="source-column relative h-full min-h-0 overflow-y-auto overscroll-contain">
@@ -430,29 +385,4 @@ export function SourceColumn({
       })}
     </div>
   )
-}
-
-/** Whether any of a region is within what the column shows. A column with no layout shows nothing, and is not scrolled. */
-export function inSight(column: HTMLElement, region: HTMLElement): boolean {
-  if (column.clientHeight <= 0) return true
-  const top = column.scrollTop
-  return region.offsetTop < top + column.clientHeight && region.offsetTop + region.offsetHeight > top
-}
-
-/**
- * Where the row an offset is on stands in a region, below its label, and how tall it is: by the region's
- * editor when one is drawn (CodeMirror's height map knows every line, drawn or not), else from the text
- * at the column's measured row height. Null when the text is not there to count.
- */
-function rowIn(section: HTMLElement, text: string | null, at: number, rowPx: number, rows: (text: string | null) => number): { top: number; height: number } | null {
-  const node = section.querySelector<HTMLElement>('.cm-editor')
-  const view = node ? EditorView.findFromDOM(node) : null
-  if (view) {
-    const block = view.lineBlockAt(Math.min(at, view.state.doc.length))
-    const pad = view.contentDOM.offsetTop || 0
-    return { top: pad + block.top, height: Math.max(rowPx, Math.min(block.height, rowPx * 3)) }
-  }
-  if (text === null) return null
-  const start = text.lastIndexOf('\n', Math.max(0, at - 1)) + 1
-  return { top: start === 0 ? 0 : rows(text.slice(0, start - 1)) * rowPx, height: rowPx }
 }

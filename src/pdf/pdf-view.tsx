@@ -7,7 +7,6 @@ import { follow, linksOf, placeOf, type PageLink } from './links.ts'
 import { spanOf } from './printed.ts'
 import { wordAt, type Run } from './words.ts'
 import { useFinding } from './finding.ts'
-import { glide, leastScroll } from '../lib/scroll.ts'
 
 /**
  * The compiled PDF, drawn with pdf.js.
@@ -563,24 +562,13 @@ export function PdfView({
     /* Nor while a new build is being opened: what is drawn is then the last
        build's marks, and the one to go to is not among them yet. */
     if (!first || !node || scale <= 0 || loaded !== url) return
-    let top = PAD
-    if (pages === null) {
-      for (let n = 1; n < first.page; n += 1) top += (sizes[n - 1]?.h ?? 0) * scale + GAP
-    } else {
-      /* Under a focus the sheets above are not all there, and labels sit
-         between the ones that are: where a sheet is has to be MEASURED. A
-         sheet that is not drawn is nowhere to scroll to. */
-      const sheet = node.querySelector<HTMLElement>(`[data-page="${first.page}"]`)
-      if (!sheet) return
-      top = sheet.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop
-    }
+    /* The first mark as it is drawn on its sheet (the first mark's rectangles are drawn first), brought into
+       view by ONE native scroll and only as far as it takes: none when it is in view. A sheet that is not
+       drawn (under a focus) has no mark to go to. */
+    const mark = node.querySelector<HTMLElement>(`[data-page="${first.page}"] .pdf-mark`)
+    if (!mark) return
     revealed.current = reveal.nonce
-    const y = top + first.y * scale
-    /* Only when it is not already in view, and then by the least distance (`leastScroll`): a caret moving
-       down a paragraph should not drag the page with every line, and a mark just below the fold is brought
-       just inside it, not to a third of the way down. */
-    const delta = leastScroll(node.scrollTop, node.scrollTop + node.clientHeight, y, y + Math.max(0, first.h ?? 0) * scale, 36)
-    if (delta !== 0) node.scrollTo({ top: Math.max(0, node.scrollTop + delta), behavior: glide() })
+    mark.scrollIntoView({ block: 'nearest' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.nonce, scale > 0, first === undefined, loaded === url])
 
@@ -748,7 +736,7 @@ export function PdfView({
       /* Under a focus a sheet that is not drawn is nowhere to scroll to. */
       if (!sheet) return
       const top = sheet.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop
-      node.scrollTo({ top: Math.max(0, top + (place.y ?? 0) * scale - 8), behavior: glide() })
+      node.scrollTo({ top: Math.max(0, top + (place.y ?? 0) * scale - 8) })
     },
     [doc, scale],
   )

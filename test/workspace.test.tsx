@@ -449,7 +449,7 @@ describe('this app’s own server, stopped', () => {
 })
 
 describe('between the source and the PDF', () => {
-  test('a selection asks where its LINES came out and hands the rectangles, with the passage they are a hint for, to the preview', async () => {
+  test('a selection asks where its LINES came out and hands the rectangles, with the passage they are a hint for, to the preview; the PDF is not turned to it', async () => {
     built = 'kept'
     await open()
     await waitFor(() => expect(lastEditor).not.toBeNull())
@@ -461,23 +461,11 @@ describe('between the source and the PDF', () => {
     expect(asked.query.get('to')).toBe('4')
     await waitFor(() => expect(lastPreview!.marks).toHaveLength(1))
     expect(lastPreview!.marks[0]).toMatchObject({ source: { text: MAIN, from, to: from + 4 }, rects: [{ page: 2, x: 10, y: 20, w: 30, h: 8 }] })
-    expect(lastPreview!.reveal).not.toBeNull()
-  })
-
-  /* The 2.26.2 release run: a selection made after the text had changed since the last answer was taken for
-     the old one carried along by the text, and not followed. */
-  test('a selection made after the text changed is followed: only the same words carried along are not', async () => {
-    built = 'kept'
-    const editor = await open()
-    await waitFor(() => expect(lastEditor).not.toBeNull())
-    await waitFor(() => expect(calls.some((one) => one.path === '/api/sync')).toBe(true))
+    /* Marked, not gone to (2.26.4): a click or a drag in the source moves nothing in either pane. Show in PDF does. */
     await new Promise((done) => setTimeout(done, 40))
-    const turned = lastPreview!.reveal?.nonce ?? null
-    /* Typed at the end; the caret, as far as the page knows, did not move. */
-    fireEvent.change(editor, { target: { value: MAIN.replace('Fin ä.', 'Fin ä. More.') } })
-    const from = MAIN.indexOf('tpyo')
-    act(() => lastEditor!.onSelect({ from, to: from + 4 }))
-    await waitFor(() => expect(lastPreview!.reveal?.nonce ?? null).not.toBe(turned))
+    expect(lastPreview!.reveal).toBeNull()
+    press('reveal')
+    await waitFor(() => expect(lastPreview!.reveal).not.toBeNull())
   })
 
   test('with only a caret, the passage is the line it is on', async () => {
@@ -891,19 +879,18 @@ describe('a change that arrives', () => {
     expect(lastPreview!.reveal?.nonce).toBe(was)
     /* Nor is the editor behind it taken there (2.26.2). */
     expect(source().getAttribute('data-jump')).toBe('')
-    /* Its file name selects it in the source — the real editor reports that
-       selection, as here — and a selection is followed on the PDF. */
+    /* A selection in the source is marked on the PDF, and the PDF is not turned to it either (2.26.4). */
     act(() => lastEditor!.onSelect({ from: at, to: at + 4 }))
-    await waitFor(() => expect(lastPreview!.reveal?.nonce).not.toBe(was))
+    await new Promise((done) => setTimeout(done, 60))
+    expect(lastPreview!.reveal?.nonce).toBe(was)
   })
 
-  /* 2.26.2: a selection is followed on the PDF when the person makes it, not again each time a build lands. */
-  test('a compile that lands does not turn the PDF back to a selection the person made earlier', async () => {
+  /* 2.26.4: neither a selection nor a compile landing turns the PDF. */
+  test('a compile that lands does not turn the PDF to a selection the person made earlier, nor does making one', async () => {
     built = 'kept'
     await open()
     await shownPdf()
     act(() => lastEditor!.onSelect({ from: at, to: at + 4 }))
-    await waitFor(() => expect(lastPreview!.reveal?.nonce).toBeDefined())
     await new Promise((done) => setTimeout(done, 40))
     const was = lastPreview!.reveal?.nonce
     const before = posted('/api/compile').length
@@ -912,14 +899,14 @@ describe('a change that arrives', () => {
     await waitFor(() => expect(screen.getByTestId('preview').getAttribute('data-url')).toContain('build=build-'))
     await new Promise((done) => setTimeout(done, 60))
     expect(lastPreview!.reveal?.nonce).toBe(was)
-    /* A selection the person moves is still followed. */
     const elsewhere = MAIN.indexOf('Fin')
     act(() => lastEditor!.onSelect({ from: elsewhere, to: elsewhere + 3 }))
-    await waitFor(() => expect(lastPreview!.reveal?.nonce).not.toBe(was))
+    await new Promise((done) => setTimeout(done, 60))
+    expect(lastPreview!.reveal?.nonce).toBe(was)
   })
 
   /* 2.26.2: the one Accept wrote is not turned to either — the person asked to accept, not to go there. */
-  test('a change that lands by itself does not scroll the PDF; nor does one that lands after Accept was pressed', async () => {
+  test('a change that lands by itself does not scroll the PDF; nor does walking to one, nor one that lands after Accept was pressed', async () => {
     built = 'kept'
     proposals = [suggestion()]
     await open()
@@ -931,10 +918,11 @@ describe('a change that arrives', () => {
     await new Promise((done) => setTimeout(done, 40))
     expect(lastPreview!.reveal?.nonce).toBe(was)
 
-    /* Walking to a change is asking to be taken there: the PDF turns to it. */
+    /* Walking to a change takes the source there; the PDF is not turned (2.26.4): the go-to was the source's. */
     press('sg-next')
     await waitFor(() => expect(row('sg-accept')!.disabled).toBe(false))
-    await waitFor(() => expect(lastPreview!.reveal?.nonce).not.toBe(was))
+    await new Promise((done) => setTimeout(done, 40))
+    expect(lastPreview!.reveal?.nonce).toBe(was)
     const walked = lastPreview!.reveal?.nonce
     press('sg-accept')
     await waitFor(() => expect(posted('/api/proposal')).toHaveLength(1))

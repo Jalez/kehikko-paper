@@ -216,7 +216,7 @@ describe('mounting by what is on screen', () => {
     Array.from({ length: n }, (_, i) => ({ file: `f${i}.tex`, text: 'x\n', heading: null }))
 
   test('not laid out: only the active region has an editor', () => {
-    render(<SourceColumn regions={regions} active="chapters/design.tex" locate={null} render={(f) => <i data-ed={f} />} onLabel={() => {}} onLook={() => {}} />)
+    render(<SourceColumn regions={regions} active="chapters/design.tex" render={(f) => <i data-ed={f} />} onLabel={() => {}} onLook={() => {}} />)
     expect([...document.querySelectorAll('[data-ed]')].map((n) => n.getAttribute('data-ed'))).toEqual(['chapters/design.tex'])
   })
 
@@ -224,7 +224,7 @@ describe('mounting by what is on screen', () => {
     layout(1000)
     const many = wide(10)
     let counted = 0
-    render(<SourceColumn regions={many} active="f0.tex" locate={null} render={(f) => <i data-ed={f} />} onLabel={() => {}} onLook={() => {}} onCount={(n) => (counted = n)} />)
+    render(<SourceColumn regions={many} active="f0.tex" render={(f) => <i data-ed={f} />} onLabel={() => {}} onLook={() => {}} onCount={(n) => (counted = n)} />)
     const seen = () => [...document.querySelectorAll('[data-ed]')].map((n) => n.getAttribute('data-ed'))
     await waitFor(() => expect(seen()).toEqual(['f0.tex', 'f1.tex']))
     expect(counted).toBe(2)
@@ -240,7 +240,7 @@ describe('mounting by what is on screen', () => {
 
   test('a press on a boundary says which file', () => {
     let said = ''
-    render(<SourceColumn regions={regions} active="main.tex" locate={null} render={() => null} onLabel={(f) => (said = f)} onLook={() => {}} />)
+    render(<SourceColumn regions={regions} active="main.tex" render={() => null} onLabel={(f) => (said = f)} onLook={() => {}} />)
     fireEvent.click(document.querySelector('[data-boundary="chapters/method.tex"]')!)
     expect(said).toBe('chapters/method.tex')
   })
@@ -248,7 +248,7 @@ describe('mounting by what is on screen', () => {
   test('scrolling to rest on another file, with nothing focused, says so', async () => {
     layout(1000)
     let looked = ''
-    render(<SourceColumn regions={wide(4)} active="f0.tex" locate={null} render={() => null} onLabel={() => {}} onLook={(f) => (looked = f)} />)
+    render(<SourceColumn regions={wide(4)} active="f0.tex" render={() => null} onLabel={() => {}} onLook={(f) => (looked = f)} />)
     const column = document.querySelector('[data-source-column]') as HTMLElement
     column.scrollTop = 2100
     fireEvent.scroll(column)

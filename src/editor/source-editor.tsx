@@ -8,7 +8,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentTy
 
 import { rewrapped, surroundings } from '../../latex/changes.ts'
 import { DRAWN, diffClass, piecesOf, segmentsOf, unseen } from './drawn.ts'
-import { glide, leastScroll } from '../lib/scroll.ts'
 
 /**
  * The `.tex` file, in an editor.
@@ -51,12 +50,14 @@ export interface EditorProps {
   onSelect(selection: { from: number; to: number }): void
   /** ⌘S / Ctrl-S. */
   onSave(): void
-  /** Go there, once per new `nonce`: scroll it into view and put the caret (or, with `select`, the selection) on it. */
-  /** With `keep`, only scroll there: the caret and selection are the person's and stay where they put them. */
-  /** With `top`, that offset is put at the top of the editor instead of the range in its middle: a place being put back. */
-  /** And with `past`, the row it is on is put that many pixels above the top, as it was: see `onScrolled`. */
-  /** With `smooth`, a move it takes is one short glide (none under reduced motion). However it goes, it is by the least distance: a place in sight is not scrolled to. */
-  jump: { from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean; top?: number; past?: number; smooth?: boolean } | null
+  /**
+   * Go there, once per new `nonce`: put the caret (or, with `select`, the selection) on it and bring it into
+   * view with ONE `scrollIntoView` of the editor's own, `y: 'nearest'` — nothing at all when it is in view.
+   * With `keep`, only the scroll: the caret and selection are the person's. With `stay`, only the caret: the
+   * view does not move. With `top`, that offset is put at the top instead (a place being put back), and with
+   * `past` its row that many pixels above the top, as it was: see `onScrolled`.
+   */
+  jump: { from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean; stay?: boolean; top?: number; past?: number } | null
   /**
    * The editor was scrolled: the offset now at its top, and how many pixels of
    * the row that offset is on are above the top. Never said by an editor that
@@ -83,8 +84,6 @@ export interface EditorProps {
   drafts?: Map<string, string>
   /** The author typed in a suggestion's box: their words for it, as `drafts` holds them now. */
   onDraft?(id: string, text: string): void
-  /** Text or changes from outside are about to be drawn in it. */
-  onRedraw?(): void
   /** Put the edit box of a suggestion away. What was typed in it is kept. */
   onCloseBox?(id: string): void
   /** Accept change / Cancel change on a tag: answers THAT suggestion (its group, by stop key), not the current one. `confirm` is said by the second press that deletes a new file. */
@@ -138,8 +137,6 @@ export interface EditorProps {
 export interface EditorControl {
   /** All of these, in one transaction: one step of undo. Offsets into the text as it is now. */
   replace(changes: readonly { from: number; to: number; insert: string }[]): void
-  /** Keep the row that is at the top of what is in sight where it is, for a moment, whatever comes or goes above it. Nothing when the top is in another editor, or none of it is in sight. */
-  hold(): void
 }
 
 /** The height, in pixels, of the boundary label that lies over the top of the column: a row put at the top is put under it. */
@@ -216,8 +213,8 @@ type Suggesting = {
   why(id: string, text: string): void
   version(key: string): void
   stopEditing(): void
-  /** A press on the proposed text shown in place: the caret goes into the passage, and it is armed. */
-  pick(id: string, withCaret: boolean): void
+  /** A press on the proposed text shown in place: the caret goes where it was pressed (`on`, the drawn words), and it is armed. */
+  pick(id: string, withCaret: boolean, on?: Node): void
 }
 const setSuggestions = StateEffect.define<Suggesting>()
 
@@ -345,7 +342,7 @@ class ProposedWidget extends WidgetType {
     span.addEventListener('mousedown', (event) => {
       const inBox = event.target instanceof Element && event.target.closest('textarea') !== null
       if (!inBox) event.preventDefault()
-      on.pick(one.id, !inBox)
+      on.pick(one.id, !inBox, span)
     })
     /* Read clean, the words are only shown. The box is a live field: typing in
        it changes what Accept will apply. */
@@ -450,7 +447,7 @@ class WordsWidget extends WidgetType {
     /* As in `ProposedWidget`: a press here is a press on the passage. */
     el.addEventListener('mousedown', (event) => {
       event.preventDefault()
-      on.pick(one.id, true)
+      on.pick(one.id, true, el)
     })
     return el
   }
@@ -981,101 +978,7 @@ const marksField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
-/**
- * Keep a place put back where it was put until the layout under it has settled.
- *
- * ## Why one scroll is not enough
- *
- * An editor draws the lines near the viewport and ESTIMATES the height of the
- * rest, so where an offset is on the page is only a guess until the lines
- * above it have been drawn and measured. A place put back with one scroll lands
- * where the estimate said, and then the lines come into view, are measured, and
- * everything below them moves — by a few lines, or by thousands of pixels in a
- * long chapter. So after the scroll the place is asked for again each frame:
- * where is that offset NOW, and how far is it from where it was meant to be?
- * — and the difference is scrolled away, until it has stayed under a pixel for
- * a moment. Anything the person does to the scroll (wheel, touch, a key, a
- * press) ends it at once: it is theirs again.
- */
-let releaseHold: (() => void) | null = null
-
-function holdPlace(view: EditorView, place: number | (() => number), margin: number | 'nearest', column: boolean, until = 12_000, gliding = false): () => void {
-  /* One place is held at a time: going anywhere else (another jump lands) lets go of this one. */
-  releaseHold?.()
-  const scroller: HTMLElement = (column ? view.dom.closest<HTMLElement>('[data-source-column]') : null) ?? view.scrollDOM
-  /* A jump that scrolls smoothly is let finish its glide before it is held:
-     correcting it on every frame of the glide would make it a lurch. */
-  const glide = gliding || (typeof getComputedStyle === 'function' && getComputedStyle(scroller).scrollBehavior === 'smooth') ? 950 : 0
-  let stopped = false
-  const stop = () => {
-    if (releaseHold === stop) releaseHold = null
-    stopped = true
-    for (const name of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) scroller.removeEventListener(name, stop)
-  }
-  for (const name of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) scroller.addEventListener(name, stop, { passive: true })
-  releaseHold = stop
-  const started = performance.now()
-  /** With 'nearest': where the place came to rest in the scroller, once it was brought into sight. */
-  let pinned: number | null = null
-  const step = () => {
-    if (stopped || !view.dom.isConnected) return stop()
-    if (performance.now() - started >= glide) {
-      const offset = typeof place === 'number' ? place : Math.min(place(), view.state.doc.length)
-      const row = view.coordsAtPos(offset, 1)
-      const box = scroller.getBoundingClientRect()
-      if (row && box.height > 0) {
-        /* A place gone to is brought into sight by the least it takes (`leastScroll`), never pulled to the
-           middle; and from then on held where that left it, so what is measured or redrawn above it does not
-           push it about. */
-        if (margin === 'nearest' && pinned === null) {
-          const delta = leastScroll(box.top + (column ? EMBED_TOP : 0), box.bottom, row.top, row.bottom, IN_SIGHT_PX)
-          if (Math.abs(delta) > 1) scroller.scrollBy({ top: delta, behavior: 'instant' })
-          pinned = row.top - delta - box.top
-        } else {
-          const delta = row.top - (box.top + (margin === 'nearest' ? pinned! : margin))
-          if (Math.abs(delta) > 1) scroller.scrollBy({ top: delta, behavior: 'instant' })
-        }
-      } else if (!row) {
-        /* Not drawn — the layout moved it out of what the editor renders: asked for again, by the least distance. */
-        view.dispatch({ effects: EditorView.scrollIntoView(offset, { y: 'nearest', yMargin: IN_SIGHT_PX }) })
-      }
-    }
-    /* Held for as long as the layout may still be moving — a long chapter measures itself as it is looked at — and let go the moment the person does anything. */
-    if (performance.now() - started > until) return stop()
-    requestAnimationFrame(step)
-  }
-  requestAnimationFrame(step)
-  return stop
-}
-
-/** How far inside an edge of the editor a place has to be to count as in sight. */
-const IN_SIGHT_PX = 24
-
-/**
- * Bring an offset into sight for a jump the person asked for, by the least
- * distance (`leastScroll`): nothing when it is in sight already, else one move
- * that puts it just inside the nearer edge — a short glide when `smooth`,
- * unless the person asked for reduced motion. Never centred, never by way of
- * anywhere else. An editor that is not laid out is not scrolled.
- */
-function bringIntoSight(view: EditorView, from: number, end: number, column: boolean, smooth: boolean): void {
-  const scroller: HTMLElement = (column ? view.dom.closest<HTMLElement>('[data-source-column]') : null) ?? view.scrollDOM
-  const box = scroller.getBoundingClientRect()
-  if (box.height <= 0) return
-  const first = view.coordsAtPos(from, 1)
-  if (!first) {
-    view.dispatch({ effects: EditorView.scrollIntoView(EditorSelection.range(from, end), { y: 'nearest', yMargin: IN_SIGHT_PX }) })
-    return
-  }
-  const last = end > from ? view.coordsAtPos(end, -1) : null
-  const delta = leastScroll(box.top + (column ? EMBED_TOP : 0), box.bottom, first.top, Math.max(first.bottom, last?.bottom ?? first.bottom), IN_SIGHT_PX)
-  if (delta !== 0) scroller.scrollBy({ top: delta, behavior: smooth ? glide() : 'instant' })
-}
-
-/** How long a row is kept where it is after something was drawn round it: an editor measures what it drew a frame or two later. */
-const STILL_MS = 800
-
-export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScrolled, mark, problems, theme, suggestions, drafts, onDraft, onRedraw, onCloseBox, onAnswerSuggestion, onWhy, onVersion, onPickSuggestion, onPlace, onEditSuggestion, onArmedKey, onDisarm, onStopEditing, embedded, landed, memory }: EditorProps) {
+export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScrolled, mark, problems, theme, suggestions, drafts, onDraft, onCloseBox, onAnswerSuggestion, onWhy, onVersion, onPickSuggestion, onPlace, onEditSuggestion, onArmedKey, onDisarm, onStopEditing, embedded, landed, memory }: EditorProps) {
   const ref = useRef<ReactCodeMirrorRef>(null)
   const scrolled = useRef(onScrolled)
   scrolled.current = onScrolled
@@ -1089,10 +992,6 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
   placing.current = onPlace
   const edited = useRef(onEditSuggestion)
   edited.current = onEditSuggestion
-  const redrawn = useRef(onRedraw)
-  redrawn.current = onRedraw
-  /* The row kept where it is (`hold`), as an offset that follows the text, and what lets go of it. */
-  const still = useRef<{ offset: number; margin: number; stop: () => void } | null>(null)
   const draftNow = useRef(onDraft)
   draftNow.current = onDraft
   const closed = useRef(onCloseBox)
@@ -1174,7 +1073,6 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
       EditorView.updateListener.of((update: ViewUpdate) => {
         const kept = remembered.current
         if (kept && (update.docChanged || update.selectionSet)) kept.state.set(kept.key, update.state)
-        if (update.docChanged && still.current) still.current.offset = update.changes.mapPos(still.current.offset, 1)
         if (update.docChanged && !update.transactions.some((tr) => tr.annotation(ExternalChange))) typedAt.current = Date.now()
         if (!update.selectionSet && !update.docChanged) return
         const main = update.state.selection.main
@@ -1196,30 +1094,26 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
     const to = going.current
     if (!to || !view || jumped.current === to.nonce) return
     jumped.current = to.nonce
-    /* Going somewhere lets go of any place being held. */
-    releaseHold?.()
     const length = view.state.doc.length
     const from = Math.min(to.from, length)
     const end = Math.min(Math.max(to.to, from), length)
+    /* ONE scroll, CodeMirror's own (it scrolls the column round an embedded editor too), and only by as much
+       as it takes: none when the place is in view. No second correction, no hold, no timer: what is drawn or
+       measured later is the browser's scroll anchoring's to keep still. */
+    const scroll = to.stay
+      ? []
+      : to.top === undefined
+        ? [EditorView.scrollIntoView(EditorSelection.range(from, end), { y: 'nearest' })]
+        : /* The row that STARTS at the offset (`assoc` 1): at a soft wrap the same offset is also the end of
+             the row above. A negative margin is that many pixels of the row above the top. */
+          [EditorView.scrollIntoView(EditorSelection.cursor(Math.min(to.top, length), 1), { y: 'start', yMargin: (embedded ? EMBED_TOP : 0) - Math.max(0, to.past ?? 0) })]
     view.dispatch({
       ...(to.keep ? {} : { selection: to.select ? { anchor: from, head: end } : { anchor: from } }),
-      /* The row that STARTS at the offset (`assoc` 1): at a soft wrap the same offset is also the end of
-         the row above. A negative margin is that many pixels of the row above the top. */
-      ...(to.top === undefined ? {} : { effects: EditorView.scrollIntoView(EditorSelection.cursor(Math.min(to.top, length), 1), { y: 'start', yMargin: (embedded ? EMBED_TOP : 0) - Math.max(0, to.past ?? 0) }) }),
-      /* The caret put on it is no reason for the editor to scroll by its own rule: how far it moves is `bringIntoSight`'s. */
+      effects: scroll,
       scrollIntoView: false,
     })
     /* CodeMirror's own focus does not scroll. */
     if (to.focus) view.focus()
-    if (to.top !== undefined) holdPlace(view, Math.min(to.top, length), (embedded ? EMBED_TOP : 0) - Math.max(0, to.past ?? 0), embedded === true)
-    else {
-      bringIntoSight(view, from, end, embedded === true, to.smooth === true)
-      /* A place gone to — a change, a section, a passage — is kept in sight
-         while the column round it is still being measured: in the continuous
-         column the regions above are estimates, and one scroll landed a change
-         in chapter 3 a chapter further down once they had been measured. */
-      if (embedded) holdPlace(view, from, 'nearest', true, 3000, to.smooth === true)
-    }
   }
   useEffect(() => {
     land(ref.current?.view)
@@ -1245,7 +1139,6 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
     if (!view) return
     const now = view.state.doc.toString()
     if (now === value || Date.now() - typedAt.current < 500) return
-    redrawn.current?.()
     const room = Math.min(now.length, value.length)
     let a = 0
     while (a < room && now.charCodeAt(a) === value.charCodeAt(a)) a++
@@ -1270,28 +1163,6 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
         if (!view) return
         view.dispatch({ changes: changes.map((one) => ({ from: one.from, to: one.to, insert: one.insert })) })
       },
-      hold() {
-        const view = ref.current?.view
-        if (!view) return
-        const scroller: HTMLElement = (embedded ? view.dom.closest<HTMLElement>('[data-source-column]') : null) ?? view.scrollDOM
-        const box = scroller.getBoundingClientRect()
-        if (box.height === 0) return
-        const own = view.dom.getBoundingClientRect()
-        if (embedded && (own.top > box.top + 1 || own.bottom <= box.top)) return
-        /* Held already: where it is this moment may be on its way back. */
-        const at = still.current
-        if (at && releaseHold === at.stop) {
-          at.stop = holdPlace(view, () => at.offset, at.margin, embedded === true, STILL_MS)
-          return
-        }
-        const lid = embedded ? EMBED_TOP : 0
-        const offset = view.posAtCoords({ x: view.contentDOM.getBoundingClientRect().left + 1, y: box.top + lid + 1 }, false)
-        const row = view.coordsAtPos(offset, 1)
-        if (!row) return
-        const kept = { offset, margin: row.top - box.top, stop: () => {} }
-        still.current = kept
-        kept.stop = holdPlace(view, () => kept.offset, kept.margin, embedded === true, STILL_MS)
-      },
     })
     return () => {
       control.delete(at)
@@ -1314,10 +1185,18 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
     why: (id, text) => whyNow.current?.(id, text),
     version: (key) => versionNow.current?.(key),
     stopEditing: () => stopped.current?.(),
-    pick: (id, withCaret) => {
+    /* The caret is put where the words pressed are, and nothing scrolls: not this editor (`scrollIntoView`
+       false; CodeMirror's focus does not scroll), not the column, not the PDF. */
+    pick: (id, withCaret, on) => {
       if (withCaret) {
         const at = list.find((one) => one.id === id)
-        if (at) view.dispatch({ selection: { anchor: Math.min(at.from, view.state.doc.length) } })
+        let anchor = at ? at.from : null
+        try {
+          if (on && view.dom.contains(on)) anchor = view.posAtDOM(on)
+        } catch {
+          /* Not in the editor's own drawing: the passage's start. */
+        }
+        if (anchor !== null) view.dispatch({ selection: { anchor: Math.min(anchor, view.state.doc.length) }, scrollIntoView: false })
         view.focus()
       }
       pick.current?.(id)
@@ -1326,7 +1205,6 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
   useEffect(() => {
     const view = ref.current?.view
     if (!view) return
-    redrawn.current?.()
     view.dispatch({ effects: setSuggestions.of(suggesting(view, suggestions ?? [], forDrafts)) })
   }, [suggestions, forDrafts, value])
   /* What the editor is to draw when it comes into being: an editor mounted
