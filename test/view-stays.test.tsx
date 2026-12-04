@@ -150,6 +150,29 @@ describe('a jump in the editor', () => {
     /* Kept where it was in sight, not taken to the middle. */
     expect(view.coordsAtPos(offsetOf(26))!.top).toBe(26 * ROW - 400)
   })
+
+  /* 2.26.3: the editor on its own (one file) was left to CodeMirror's own anchoring; this is the page's, the same as in the column. */
+  test('on its own, an edit landing above what is in sight keeps the line that was at the top where it was', async () => {
+    const control = new Map<string, import('../src/editor/source-editor.tsx').EditorControl>()
+    const props = (value: string): EditorProps => ({
+      value, onChange: () => {}, onSelect: () => {}, onSave: () => {}, jump: null, mark: null, problems: [], theme: 'light',
+      memory: { state: new Map(), key: 'k', control }, onRedraw: () => { for (const one of control.values()) one.hold() },
+    })
+    const out = render(<SourceEditor {...props(LINES)} />)
+    const view = EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!
+    const at = { top: 400 }
+    lay(view, view.scrollDOM, at, { by: 0 })
+    const posWas = view.posAtCoords
+    view.posAtCoords = ((coords: { x: number; y: number }) => view.state.doc.line(Math.floor((coords.y + at.top) / ROW) + 1).from) as typeof view.posAtCoords
+    restore.push(() => (view.posAtCoords = posWas))
+    /* Row 20 is at the top. Three lines land above it. */
+    const viewed = 'Line 20 of the paper.'
+    act(() => { out.rerender(<SourceEditor {...props(['New one.', 'New two.', 'New three.', LINES].join('\n'))} />) })
+    await frames(120)
+    const now = view.state.doc.toString().indexOf(viewed)
+    expect(view.coordsAtPos(now)!.top).toBe(0)
+    expect(at.top).toBe(460)
+  })
 })
 
 /* ---- The column: an opened file in sight is not taken to its top ------------ */
@@ -192,6 +215,90 @@ describe('the column, when a file is opened', () => {
     /* f5 is nowhere near: its top is brought in, so that its editor is drawn to land in. */
     act(() => { out.rerender(tree('f5.tex', { file: 'f5.tex', nonce: 3 })) })
     expect(column.scrollTop).toBe(5000)
+  })
+
+  /* 2.26.3: a far place was gone to by way of its file's first line. */
+  describe('a place far away', () => {
+    const LINES = Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\n')
+    const far = Array.from({ length: 6 }, (_, i) => ({ file: `f${i}.tex`, text: LINES, heading: null }))
+    const offset = (line: number) => LINES.split('\n').slice(0, line).join('\n').length + (line ? 1 : 0)
+    const ROW = 18.7
+    /** Every scroll the column made, and where it stood at every render. */
+    let writes: number[] = []
+    let seen: number[] = []
+    const watch = () => {
+      const top = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!
+      Object.defineProperty(Element.prototype, 'scrollTop', {
+        configurable: true,
+        get: top.get,
+        set(this: Element, value: number) {
+          if ((this as HTMLElement).hasAttribute('data-source-column')) writes.push(value)
+          top.set!.call(this, value)
+        },
+      })
+      restore.push(() => Object.defineProperty(Element.prototype, 'scrollTop', top))
+      const to = HTMLElement.prototype.scrollTo
+      HTMLElement.prototype.scrollTo = function (this: HTMLElement, options?: ScrollToOptions | number) {
+        if (typeof options === 'object' && this.hasAttribute('data-source-column')) {
+          writes.push(options.top ?? 0)
+          top.set!.call(this, options.top ?? 0)
+        }
+      } as typeof HTMLElement.prototype.scrollTo
+      restore.push(() => (HTMLElement.prototype.scrollTo = to))
+    }
+    const mount = () => {
+      layout()
+      watch()
+      const tree = (active: string, locate: Parameters<typeof SourceColumn>[0]['locate']) => (
+        <SourceColumn regions={far} active={active} locate={locate} onLabel={() => {}} onLook={() => {}}
+          render={(f) => {
+            const column = document.querySelector('[data-source-column]') as HTMLElement | null
+            if (column) seen.push(column.scrollTop)
+            return <i data-ed={f} />
+          }} />
+      )
+      const out = render(tree('f2.tex', null))
+      const column = document.querySelector('[data-source-column]') as HTMLElement
+      column.scrollTop = 2500
+      writes = []
+      seen = []
+      return { column, go: (active: string, locate: Parameters<typeof SourceColumn>[0]['locate']) => act(() => { out.rerender(tree(active, locate)) }) }
+    }
+
+    test('below: one move, the place just inside the bottom, never the file’s top', () => {
+      const { column, go } = mount()
+      go('f5.tex', { file: 'f5.tex', nonce: 1, at: offset(30) })
+      const y = 5000 + 16 + 30 * ROW
+      const want = 2500 + (y + ROW) - (3500 - 24)
+      expect(writes).toHaveLength(1)
+      /* To within the estimate of a row's height. */
+      expect(Math.abs(writes[0]! - want)).toBeLessThan(2)
+      expect(column.scrollTop).toBe(writes[0]!)
+      expect([...writes, ...seen]).not.toContain(5000)
+    })
+
+    test('above: one move, just inside the top', () => {
+      const { column, go } = mount()
+      go('f0.tex', { file: 'f0.tex', nonce: 1, at: offset(10) })
+      const y = 0 + 16 + 10 * ROW
+      expect(writes).toHaveLength(1)
+      expect(Math.abs(column.scrollTop - (y - (2500 + 16 + 24) + 2500))).toBeLessThan(2)
+      expect([...writes, ...seen]).not.toContain(0)
+    })
+
+    test('a place put back: its row at the top, in one move', () => {
+      const { column, go } = mount()
+      go('f5.tex', { file: 'f5.tex', nonce: 1, at: offset(30), start: true })
+      expect(writes).toHaveLength(1)
+      expect(Math.abs(column.scrollTop - (5000 + 30 * ROW))).toBeLessThan(2)
+    })
+
+    test('a file opened with no place in it: its top, which is where it was asked to go', () => {
+      const { column, go } = mount()
+      go('f5.tex', { file: 'f5.tex', nonce: 1 })
+      expect(writes).toEqual([5000])
+      expect(column.scrollTop).toBe(5000)
+    })
   })
 
   test('inSight', () => {

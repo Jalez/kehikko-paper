@@ -903,8 +903,12 @@ with the text round it. Only a jump the person asked for — Next or the walk
 after an answer, a tag, Go, *Show in the source*, a section, a note pointed at —
 moves a view, and by the least distance (`src/lib/scroll.ts`): nothing when the
 place is in sight, else just inside the nearer edge; smooth for the walk, at
-once under reduced motion. A file opened by a jump is brought to its top only
-when none of it is in sight.
+once under reduced motion. A place in a file that is out of sight is gone to in
+one move, at once: the column is scrolled so its row lands just inside the
+nearer edge, reckoned before anything moves (2.26.3) — never by way of the
+file's first line. Only a file opened with no place in it goes to its top.
+The source on its own (one file) keeps its top row through a redraw the same
+way the column does.
 
 ### Whether the paper compiles with it
 

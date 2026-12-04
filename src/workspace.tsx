@@ -430,7 +430,7 @@ export function Workspace({
   const [selection, setSelection] = useState({ from: 0, to: 0 })
   const [jump, setJump] = useState<{ file: string; from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean } | null>(null)
   /** Which file was OPENED (not scrolled to), once per nonce: the column brings its region to the top. */
-  const [located, setLocated] = useState<{ file: string; nonce: number } | null>(null)
+  const [located, setLocated] = useState<{ file: string; nonce: number; at?: number; start?: boolean } | null>(null)
   /** Whether the source is laid out beside whatever tab is in front: then going to a place in it needs no other tab. */
   const sourceInSight = () => (editorBox.current?.offsetWidth ?? 0) > 0
   const openAt = useCallback(
@@ -546,10 +546,12 @@ export function Workspace({
     (target: Going) => {
       userAt.current = Date.now()
       wentAt.current = Date.now()
-      openAt(target.file)
+      /* Opened, and the column told where in it once the place is known (below): not sent to the file's top first. */
+      source.open(target.file)
       setGoing(target)
     },
-    [openAt],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source.open],
   )
 
   /* Resolve a pending `go` once the file it names is the one open and its text
@@ -592,6 +594,9 @@ export function Workspace({
         restoring.current = false
       }, 13_000)
     }
+    /* The column, where the place is out of its sight, takes it straight there in one move — before the editor's
+       own jump, which then has at most the column's estimate to make good. A place put back goes to the top. */
+    setLocated((was) => ({ file: going.file, nonce: (was?.nonce ?? 0) + 1, ...(typeof top.top === 'number' ? { at: top.top, start: true } : { at: from }) }))
     setJump((was) => ({ file: going.file, from, to, nonce: (was?.nonce ?? 0) + 1, select: going.select && to > from, focus: going.focus, keep: going.foreign, ...(going.smooth ? { smooth: true } : {}), ...top }))
     if (tabRef.current !== 'source' && !sourceInSight()) unseen.current = true
     setGoing(null)
