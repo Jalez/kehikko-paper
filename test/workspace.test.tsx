@@ -464,6 +464,22 @@ describe('between the source and the PDF', () => {
     expect(lastPreview!.reveal).not.toBeNull()
   })
 
+  /* The 2.26.2 release run: a selection made after the text had changed since the last answer was taken for
+     the old one carried along by the text, and not followed. */
+  test('a selection made after the text changed is followed: only the same words carried along are not', async () => {
+    built = 'kept'
+    const editor = await open()
+    await waitFor(() => expect(lastEditor).not.toBeNull())
+    await waitFor(() => expect(calls.some((one) => one.path === '/api/sync')).toBe(true))
+    await new Promise((done) => setTimeout(done, 40))
+    const turned = lastPreview!.reveal?.nonce ?? null
+    /* Typed at the end; the caret, as far as the page knows, did not move. */
+    fireEvent.change(editor, { target: { value: MAIN.replace('Fin ä.', 'Fin ä. More.') } })
+    const from = MAIN.indexOf('tpyo')
+    act(() => lastEditor!.onSelect({ from, to: from + 4 }))
+    await waitFor(() => expect(lastPreview!.reveal?.nonce ?? null).not.toBe(turned))
+  })
+
   test('with only a caret, the passage is the line it is on', async () => {
     built = 'kept'
     await open()

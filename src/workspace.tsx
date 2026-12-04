@@ -1084,7 +1084,7 @@ export function Workspace({
   /* Set by "Show in PDF": reveal even though only a caret is placed. */
   const wanted = useRef(false)
   /** The selection the PDF was last asked about, and the text it was in: only a selection the person moved is followed. */
-  const selectionFollowed = useRef<{ file: string; text: string; from: number; to: number } | null>(null)
+  const selectionFollowed = useRef<{ file: string; text: string; from: number; to: number; words: string } | null>(null)
   const [asked, setAsked] = useState(0)
 
   const ask = useCallback(
@@ -1108,6 +1108,13 @@ export function Workspace({
       return
     }
     let stopped = false
+    /* The selection THIS ask is about, read now with the lines it asks for — not when the answer comes back:
+       by then the person may have selected something else, the page drawn it and this ask not yet been
+       called off (that happens after the render), and a caret's answer read as the new selection's would
+       record the selection as followed without following it. */
+    const now = spot.current
+    /* What it selects, in words: a selection that only moved with the text round it selects the same words. */
+    const words = text.slice(from, to)
     const timer = setTimeout(() => {
       void ask(file, fromLine, toLine, wanted.current)
         .then((rects) => {
@@ -1116,14 +1123,19 @@ export function Workspace({
           /* A SELECTION is followed; a caret moving is not, or the page would
              slide under every arrow key. Nor is the selection this page put
              back itself: the PDF was put back too, to where IT was. */
-          const now = spot.current
           const back = putBack.current
           const restored = back !== null && back.file === now.file && back.from === now.from && back.to === now.to
-          /* Nor one that only stands where it stood: a compile that lands, or text that landed round it and
-             moved its lines, is not the person selecting, and the PDF stays on the page they are reading. */
+          /* Nor one that only stands where it stood: a compile that lands (the same place in the same text), or
+             text that landed round it and carried it along (the same words in another text), is not the person
+             selecting, and the PDF stays on the page they are reading. Any other text change is no reason not
+             to follow: the page's text arriving or changing between two selections of the person's swallowed
+             the second one (the 2.26.2 release run). */
           const last = selectionFollowed.current
-          const same = last !== null && last.file === now.file && (last.text !== now.text || (last.from === now.from && last.to === now.to))
-          selectionFollowed.current = { file: now.file, text: now.text, from: now.from, to: now.to }
+          const same =
+            last !== null &&
+            last.file === now.file &&
+            (last.text === now.text ? last.from === now.from && last.to === now.to : last.words === words)
+          selectionFollowed.current = { file: now.file, text: now.text, from: now.from, to: now.to, words }
           if (rects.length && ((selecting && !restored && !same) || wanted.current)) turnTo()
           wanted.current = false
         })
