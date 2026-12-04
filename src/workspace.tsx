@@ -430,7 +430,7 @@ export function Workspace({
   const [selection, setSelection] = useState({ from: 0, to: 0 })
   const [jump, setJump] = useState<{ file: string; from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean } | null>(null)
   /** Which file was OPENED (not scrolled to), once per nonce: the column brings its region to the top. */
-  const [located, setLocated] = useState<{ file: string; nonce: number } | null>(null)
+  const [located, setLocated] = useState<{ file: string; nonce: number; at?: number; start?: boolean } | null>(null)
   /** Whether the source is laid out beside whatever tab is in front: then going to a place in it needs no other tab. */
   const sourceInSight = () => (editorBox.current?.offsetWidth ?? 0) > 0
   const openAt = useCallback(
@@ -546,10 +546,12 @@ export function Workspace({
     (target: Going) => {
       userAt.current = Date.now()
       wentAt.current = Date.now()
-      openAt(target.file)
+      /* Opened, and the column told where in it once the place is known (below): not sent to the file's top first. */
+      source.open(target.file)
       setGoing(target)
     },
-    [openAt],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source.open],
   )
 
   /* Resolve a pending `go` once the file it names is the one open and its text
@@ -592,6 +594,9 @@ export function Workspace({
         restoring.current = false
       }, 13_000)
     }
+    /* The column, where the place is out of its sight, takes it straight there in one move — before the editor's
+       own jump, which then has at most the column's estimate to make good. A place put back goes to the top. */
+    setLocated((was) => ({ file: going.file, nonce: (was?.nonce ?? 0) + 1, ...(typeof top.top === 'number' ? { at: top.top, start: true } : { at: from }) }))
     setJump((was) => ({ file: going.file, from, to, nonce: (was?.nonce ?? 0) + 1, select: going.select && to > from, focus: going.focus, keep: going.foreign, ...(going.smooth ? { smooth: true } : {}), ...top }))
     if (tabRef.current !== 'source' && !sourceInSight()) unseen.current = true
     setGoing(null)
@@ -1079,7 +1084,7 @@ export function Workspace({
   /* Set by "Show in PDF": reveal even though only a caret is placed. */
   const wanted = useRef(false)
   /** The selection the PDF was last asked about, and the text it was in: only a selection the person moved is followed. */
-  const selectionFollowed = useRef<{ file: string; text: string; from: number; to: number } | null>(null)
+  const selectionFollowed = useRef<{ file: string; text: string; from: number; to: number; words: string } | null>(null)
   const [asked, setAsked] = useState(0)
 
   const ask = useCallback(
@@ -1103,6 +1108,13 @@ export function Workspace({
       return
     }
     let stopped = false
+    /* The selection THIS ask is about, read now with the lines it asks for — not when the answer comes back:
+       by then the person may have selected something else, the page drawn it and this ask not yet been
+       called off (that happens after the render), and a caret's answer read as the new selection's would
+       record the selection as followed without following it. */
+    const now = spot.current
+    /* What it selects, in words: a selection that only moved with the text round it selects the same words. */
+    const words = text.slice(from, to)
     const timer = setTimeout(() => {
       void ask(file, fromLine, toLine, wanted.current)
         .then((rects) => {
@@ -1111,14 +1123,19 @@ export function Workspace({
           /* A SELECTION is followed; a caret moving is not, or the page would
              slide under every arrow key. Nor is the selection this page put
              back itself: the PDF was put back too, to where IT was. */
-          const now = spot.current
           const back = putBack.current
           const restored = back !== null && back.file === now.file && back.from === now.from && back.to === now.to
-          /* Nor one that only stands where it stood: a compile that lands, or text that landed round it and
-             moved its lines, is not the person selecting, and the PDF stays on the page they are reading. */
+          /* Nor one that only stands where it stood: a compile that lands (the same place in the same text), or
+             text that landed round it and carried it along (the same words in another text), is not the person
+             selecting, and the PDF stays on the page they are reading. Any other text change is no reason not
+             to follow: the page's text arriving or changing between two selections of the person's swallowed
+             the second one (the 2.26.2 release run). */
           const last = selectionFollowed.current
-          const same = last !== null && last.file === now.file && (last.text !== now.text || (last.from === now.from && last.to === now.to))
-          selectionFollowed.current = { file: now.file, text: now.text, from: now.from, to: now.to }
+          const same =
+            last !== null &&
+            last.file === now.file &&
+            (last.text === now.text ? last.from === now.from && last.to === now.to : last.words === words)
+          selectionFollowed.current = { file: now.file, text: now.text, from: now.from, to: now.to, words }
           if (rects.length && ((selecting && !restored && !same) || wanted.current)) turnTo()
           wanted.current = false
         })
