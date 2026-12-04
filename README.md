@@ -1108,15 +1108,22 @@ How a person reaches each action:
   reason. A change found in the files keeps its one-press *Cancel change*. The reason (plain text, at most 1000 characters) is kept with the
   outcome (`declinedReason`, `declinedBy`, `declinedAt`), returned by
   `list_proposals`, and said to the filing session (when its `propose_edit`
-  call carried a place token) in ONE summary through `messages.notify`: once
-  the person has answered every suggestion that session has open on the file
-  and decided nothing more for 30 s, the session hears how many were accepted
-  and declined, with the reasons — the protocol's follow-up digest
-  (`proposalDigester`, `tell.ts`), never a message per decision. What went without being
-  accepted is listed over the source for an hour, each saying which it was —
+  call carried a place token) through `messages.notify` at once (2.26.1): the
+  declined suggestion leaves the view, one line at the foot offers *Undo* for
+  a few seconds (`POST /api/review`, `action: 'undecline'`; the server takes it
+  for `DECLINE_UNDO_MS`), and when those are over the session is told the
+  file, the section, a short excerpt of the passage and of what it proposed,
+  its id and the reason — declines in one burst in one message. A reason given
+  later follows once. What was accepted is still said in ONE summary once the
+  person has answered every suggestion that session has open on the file and
+  decided nothing more for 30 s — the protocol's follow-up digest
+  (`proposalDigester`, `tell.ts`), which no longer repeats a decline. Nothing
+  that went without being accepted is drawn over the source (it piled up there
+  until 2.26.1): the history is under the Changes pane's *Declined* filter,
+  newest first, each folded to a line saying which it was —
   *Declined by you*, *Set aside: it overlapped a change you accepted* (#70), or
-  *Withdrawn by the agent* — with its file and section, the passage as quoted
-  and as proposed, and *Show*, which goes back to it. On one you declined a
+  *Withdrawn by the agent* — with its file, section and when; open, the passage
+  as quoted and as proposed, and *Show*, which goes back to it. On one you declined a
   reason can be added, changed or cleared (`POST /api/review`, `action:
   'decline-reason'`).
 - **Only words the person has seen are answered** (2.23.1, #90). `POST

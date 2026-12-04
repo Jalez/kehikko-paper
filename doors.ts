@@ -33,13 +33,15 @@ import { passageOf, propose, refile, runsTogether, standsIn, withRanges } from '
 import { LOOK_AGAIN, allSeen, outOfDateBecause, relatedTo } from './latex/seen.ts'
 import { ID, MANIFEST, VERSION } from './manifest.ts'
 import { onProjectLeft, vouched } from './stale.ts'
-import { digestReasons } from './tell.ts'
+import { reasonsGiven } from './tell.ts'
 import { brokeOf, noteAccept, toKnow, undoAccept } from './took.ts'
 import type { Check, Proposal } from './latex/propose.ts'
 import {
   MAX_DECLINE_REASON,
   cleanReason,
-  declinedLately,
+  declinedKept,
+  filerOf,
+  undoDecline,
   rememberFiler,
   setDeclinedReason,
   type Outcome,
@@ -1483,8 +1485,9 @@ export function changesOf(project: string | null, epic: string): { body: Record<
 /** What goes beside the list in every answer: the setting, the baseline in words, what was accepted lately. */
 function reviewFacts(review: Review | null, project: string, epic: string): Record<string, unknown> {
   return {
-    /* Declined, set aside or withdrawn lately, and which (#72); a declined one can still be given a reason. Text only. */
-    declined: declinedLately(project, epic).map((o) => ({
+    /* Declined, set aside or withdrawn, and which (#72): the history the Changes pane shows under Declined
+       (2.26.1); a declined one can still be given a reason. Text only. */
+    declined: declinedKept(project, epic).map((o) => ({
       id: o.id,
       file: o.file,
       /* The passage as quoted and as proposed: one readable pair, not a narrowed middle beside a whole. */
@@ -1943,12 +1946,15 @@ export function answerAt(
     const decision = str(body?.decision, 20)
     const id = str(body?.id, 80)
     /* The person's reason for declining, optional: plain text, kept with the
-       decision and said in the filer's digest (`tell.ts`). Refused rather than clipped when long. */
+       decision and said to the filer (`tell.ts`). Refused rather than clipped when long. */
     const reason = decision === 'reject' ? cleanReason(body?.reason) : ''
     if (reason === null) return bad(`A reason for declining is plain text of at most ${MAX_DECLINE_REASON} characters.`)
-    /* The filer hears of it once, in a digest when it has nothing open here (`tell.ts`, via `settle`). */
+    /* The filer is told as soon as the seconds for Undo are over (`tell.ts`, via `settle`). What this
+       one press declined is answered back, so that Undo takes back all of it. */
+    const declinedHere: string[] = []
     const decline = (one: string) => {
       settle(project, epic, one, 'rejected', reason ? { declinedReason: reason } : {})
+      declinedHere.push(one)
     }
 
     /* The other versions of this passage, if it has any: answering one answers
@@ -2090,7 +2096,8 @@ export function answerAt(
       for (const member of groupOf(project, epic, one)) decline(member.id)
       answerMates('reject')
       const after = everything(project, epic)
-      return ok({ ok: true, proposals: after.proposals, ...reviewFacts(after.review, project, epic) })
+      /* `tells`: whether an agent session is there to be told — the page says so on its Undo line, and says nothing it cannot keep. */
+      return ok({ ok: true, proposals: after.proposals, ...reviewFacts(after.review, project, epic), undoes: declinedHere, tells: declinedHere.some((one) => filerOf(one) !== null) })
     }
 
     if (decision !== 'accept') return bad('A suggestion is accepted or rejected, and this said neither.')
@@ -2301,8 +2308,22 @@ export function answerAt(
       if (reason === null) return bad(`A reason for declining is plain text of at most ${MAX_DECLINE_REASON} characters.`)
       const done = setDeclinedReason(project, epic, id, reason)
       if (!done.ok) return bad(done.why, 404)
-      if (reason) digestReasons(project, epic, done.changed)
+      if (reason) reasonsGiven(project, epic, done.changed)
       said = reason ? 'The reason is kept with the decision.' : 'The reason is cleared.'
+    } else if (action === 'undecline') {
+      /* Undo, in the seconds after Decline: what that press declined waits again, and nobody is told. */
+      const ids = Array.isArray(body?.ids) ? body.ids.slice(0, 50).map((one: unknown) => str(one, 80)).filter(Boolean) : []
+      if (!ids.length) return bad('Nothing was named to undo.')
+      let back = 0
+      let why = ''
+      /* One of a group puts back the group: the others are then not there to undo, which is no refusal. */
+      for (const one of ids) {
+        const done = undoDecline(project, epic, one)
+        if (done.ok) back += done.ids.length
+        else why = done.why
+      }
+      if (!back) return bad(why, 409)
+      said = back === 1 ? 'Not declined: the suggestion is waiting again.' : `Not declined: the ${back} suggestions are waiting again.`
     } else if (action === 'uncommit') {
       const n = typeof body?.n === 'number' ? body.n : Number(body?.n)
       const done = cancelAccepted(ctx, n)

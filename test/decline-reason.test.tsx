@@ -6,19 +6,19 @@ import { join } from 'node:path'
 
 import { TICKET, answerAt as answer } from '../doors.ts'
 import { paperState } from '../machine.ts'
-import { forgetAllProposals, restartProposals } from '../proposals.ts'
+import { DECLINE_UNDO_MS, forgetAllProposals, restartProposals, undoDecline } from '../proposals.ts'
 import { DIGEST_QUIET_MS } from 'kehikot-module-protocol/proposals'
 import { resetDigester, setTeller } from '../tell.ts'
-import { DeclinedList } from '../src/declined.tsx'
+import { DeclinedHistory, DeclineUndo, UNDO_SHOWN_MS } from '../src/declined.tsx'
 import { TagWidget, type InlineSuggestion } from '../src/editor/source-editor.tsx'
 import type { Declined } from '../src/use-paper.ts'
 import { seenNow } from './seen-now.ts'
 
 /**
  * Declining a suggestion with a reason: kept with the decision, readable by
- * the agent that suggested it, said in the one digest its session gets when
- * the person has answered all its suggestions (where its call carried a place
- * token), and drawn in the page as text.
+ * the agent that suggested it, said to its session as soon as the seconds for
+ * Undo are over (where its call carried a place token), a reason given later
+ * following once, and drawn in the page as text, in the history only.
  */
 
 const SOURCE = [
@@ -185,93 +185,166 @@ describe('declining, kept with the decision', () => {
   })
 })
 
-describe('the agent that suggested it is told once, when the person has answered them all', () => {
+describe('the agent that suggested it is told of a decline at once, with what and why', () => {
   const accept = (id: string) => answer('POST', '/api/proposal', q(), { id, decision: 'accept', seen: seenNow(project, 'a-paper') }, TICKET)
+  const undo = (ids: string[]) => answer('POST', '/api/review', q(), { action: 'undecline', ids }, TICKET)
+  const pending = () => ((answer('GET', '/api/proposals', q(), null)?.body as { proposals?: { id: string }[] }).proposals ?? []).map((p) => p.id)
 
-  test('answered all: one digest after the quiet while, to the token that came with propose_edit', () => {
+  test('declined: said once the seconds for Undo are over, to the token that came with propose_edit, with the passage and the reason', () => {
+    const id = idOf(suggest('tpyo', 'typo', {}, TOKEN))
+    const reply = decline(id, 'It is a quotation.')
+    expect((reply?.body as { undoes?: string[]; tells?: boolean }).undoes).toEqual([id])
+    expect((reply?.body as { tells?: boolean }).tells).toBe(true)
+    expect(told).toEqual([])
+    clock.advance(DECLINE_UNDO_MS - 1)
+    expect(told).toEqual([])
+    clock.advance(1)
+    expect(told).toEqual([
+      {
+        project,
+        token: TOKEN,
+        body: `The person declined your proposed change (${id}) to main.tex: "tpyo" → "typo". Reason: "It is a quotation.". Do not propose it again as it was.`,
+      },
+    ])
+    /* And never again, in the digest or otherwise. */
+    clock.advance(DIGEST_QUIET_MS * 10)
+    expect(told).toHaveLength(1)
+  })
+
+  test('without a reason: it says so', () => {
+    const id = idOf(suggest('tpyo', 'typo', {}, TOKEN))
+    decline(id)
+    clock.advance(DECLINE_UNDO_MS)
+    expect(told.map((one) => one.body)).toEqual([`The person declined your proposed change (${id}) to main.tex: "tpyo" → "typo". No reason was given. Do not propose it again as it was.`])
+  })
+
+  test('not held until the others are answered: one of two declined is said while the other is open', () => {
+    const a = idOf(suggest('tpyo', 'typo', {}, TOKEN))
+    const b = idOf(suggest('mistkae', 'mistake', {}, TOKEN))
+    decline(a, 'No.')
+    clock.advance(DECLINE_UNDO_MS)
+    expect(told.map((one) => one.body)).toEqual([`The person declined your proposed change (${a}) to main.tex: "tpyo" → "typo". Reason: "No.". Do not propose it again as it was.`])
+    expect(pending()).toEqual([b])
+  })
+
+  test('what was accepted is still the digest, which no longer repeats the decline', () => {
     const a = idOf(suggest('tpyo', 'typo', {}, TOKEN))
     const b = idOf(suggest('mistkae', 'mistake', {}, TOKEN))
     accept(a)
-    expect(clock.waiting()).toBe(0)
     decline(b, 'It is a quotation.')
-    expect(told).toEqual([])
-    clock.advance(DIGEST_QUIET_MS - 1)
+    clock.advance(DECLINE_UNDO_MS)
+    expect(told).toHaveLength(1)
+    expect(told[0]!.body).toContain(`(${b}) to main.tex: "mistkae" → "mistake". Reason: "It is a quotation."`)
+    clock.advance(DIGEST_QUIET_MS)
+    expect(told.map((one) => one.body)).toEqual([told[0]!.body, 'Your proposed change to main.tex was answered: 1 accepted.'])
+  })
+
+  test('declines in one burst are one message, each with its reason', () => {
+    const a = idOf(suggest('tpyo', 'typo', {}, TOKEN))
+    const b = idOf(suggest('mistkae', 'mistake', {}, TOKEN))
+    decline(a, 'First.')
+    clock.advance(DECLINE_UNDO_MS - 1000)
+    decline(b)
+    clock.advance(DECLINE_UNDO_MS - 1)
     expect(told).toEqual([])
     clock.advance(1)
-    expect(told).toHaveLength(1)
-    expect(told[0]!.token).toBe(TOKEN)
-    expect(told[0]!.project).toBe(project)
-    expect(told[0]!.body).toBe(
-      'Your 2 proposed changes to main.tex were answered: 1 accepted, 1 declined: "It is a quotation.". list_proposals shows each one.',
-    )
-  })
-
-  test('no message per decision: answering one of two says nothing while the other is open', () => {
-    const a = idOf(suggest('tpyo', 'typo', {}, TOKEN))
-    idOf(suggest('mistkae', 'mistake', {}, TOKEN))
-    decline(a, 'No.')
-    clock.advance(DIGEST_QUIET_MS * 10)
-    expect(told).toEqual([])
-  })
-
-  test('a decision in the quiet while starts it again', () => {
-    const a = idOf(suggest('tpyo', 'typo', {}, TOKEN))
-    decline(a, 'First.')
-    clock.advance(DIGEST_QUIET_MS - 1000)
-    const b = idOf(suggest('mistkae', 'mistake', {}, TOKEN))
-    decline(b, 'Second.')
-    clock.advance(DIGEST_QUIET_MS - 1000)
-    expect(told).toEqual([])
-    clock.advance(1000)
-    expect(told).toHaveLength(1)
-    expect(told[0]!.body).toBe(
-      'Your 2 proposed changes to main.tex were answered: 2 declined: "First."; "Second.". list_proposals shows each one.',
-    )
-  })
-
-  test('a group beside a lone suggestion: two decisions, each reason once', () => {
-    const a = idOf(suggest('tpyo', 'typo', { group: 'g1' }, TOKEN))
-    suggest('mistkae', 'mistake', { group: 'g1' }, TOKEN)
-    const b = idOf(suggest('The claim', 'A claim', {}, TOKEN))
-    decline(a, 'Both are deliberate.')
-    decline(b, 'Keep the article.')
-    clock.advance(DIGEST_QUIET_MS)
     expect(told.map((one) => one.body)).toEqual([
-      'Your 2 proposed changes to main.tex were answered: 2 declined: "Both are deliberate."; "Keep the article.". list_proposals shows each one.',
+      [
+        'The person declined 2 of your proposed changes:',
+        `- (${a}) main.tex: "tpyo" → "typo". Reason: "First.".`,
+        `- (${b}) main.tex: "mistkae" → "mistake". No reason was given.`,
+        'Do not propose them again as they were. list_proposals keeps each with its reason.',
+      ].join('\n'),
     ])
   })
 
-  test('a reason given later to a declined group is still said once', () => {
+  test('a group is one decision: said once, with how many, and its reason once', () => {
     const a = idOf(suggest('tpyo', 'typo', { group: 'g1' }, TOKEN))
     suggest('mistkae', 'mistake', { group: 'g1' }, TOKEN)
-    decline(a)
-    giveReason(a, 'Deliberate.')
-    clock.advance(DIGEST_QUIET_MS)
-    expect(told.map((one) => one.body)).toEqual(['Your proposed change to main.tex was answered: 1 declined: "Deliberate.". list_proposals shows each one.'])
+    decline(a, 'Both are deliberate.')
+    clock.advance(DECLINE_UNDO_MS)
+    expect(told.map((one) => one.body)).toEqual([
+      `The person declined your proposed change (${a}) to main.tex: "tpyo" → "typo" (and 1 more in the same group). Reason: "Both are deliberate.". Do not propose it again as it was.`,
+    ])
   })
 
-  test('declined without a reason, then one added in the quiet while: the digest says the reason', () => {
+  test('a reason given in the seconds before it is said is in what is said, and follows no more', () => {
     const id = idOf(suggest('tpyo', 'typo', {}, TOKEN))
     decline(id)
     giveReason(id, 'On reflection: a quote.')
+    clock.advance(DECLINE_UNDO_MS)
+    expect(told.map((one) => one.body)).toEqual([`The person declined your proposed change (${id}) to main.tex: "tpyo" → "typo". Reason: "On reflection: a quote.". Do not propose it again as it was.`])
     clock.advance(DIGEST_QUIET_MS)
-    expect(told.map((one) => one.body)).toEqual([
-      'Your proposed change to main.tex was answered: 1 declined: "On reflection: a quote.". list_proposals shows each one.',
+    expect(told).toHaveLength(1)
+  })
+
+  test('a reason given after it was said follows once; the same words again say nothing, other words follow', () => {
+    const id = idOf(suggest('tpyo', 'typo', {}, TOKEN))
+    decline(id)
+    clock.advance(DECLINE_UNDO_MS)
+    expect(told).toHaveLength(1)
+    giveReason(id, 'It is a quotation.')
+    expect(told.slice(1)).toEqual([{ project, token: TOKEN, body: `The person gave a reason for declining your proposed change (${id}) to main.tex: "tpyo" → "typo": "It is a quotation.".` }])
+    giveReason(id, 'It is a quotation.')
+    clock.advance(DIGEST_QUIET_MS)
+    expect(told).toHaveLength(2)
+    giveReason(id, '')
+    expect(told).toHaveLength(2)
+  })
+
+  test('a reason given later to a declined group follows once, not once per member', () => {
+    const a = idOf(suggest('tpyo', 'typo', { group: 'g1' }, TOKEN))
+    suggest('mistkae', 'mistake', { group: 'g1' }, TOKEN)
+    decline(a)
+    clock.advance(DECLINE_UNDO_MS)
+    giveReason(a, 'Deliberate.')
+    expect(told.map((one) => one.body).slice(1)).toEqual([
+      `The person gave a reason for declining your proposed change (${a}) to main.tex: "tpyo" → "typo" (and 1 more in the same group): "Deliberate.".`,
     ])
   })
 
-  test('a group is one digest, counted as one decision with its reason once; a call with no place token is told nothing', () => {
-    const a = idOf(suggest('tpyo', 'typo', { group: 'g1' }, TOKEN))
-    suggest('mistkae', 'mistake', { group: 'g1' }, TOKEN)
-    decline(a, 'No.')
-    clock.advance(DIGEST_QUIET_MS)
-    expect(told).toHaveLength(1)
-    expect(told[0]!.body).toBe('Your proposed change to main.tex was answered: 1 declined: "No.". list_proposals shows each one.')
-    told = []
+  test('a call with no place token is told nothing, and the page is told nobody is', () => {
     const b = idOf(suggest('tpyo', 'typos'))
-    decline(b, 'No.')
-    clock.advance(DIGEST_QUIET_MS)
+    const reply = decline(b, 'No.')
+    expect((reply?.body as { tells?: boolean }).tells).toBe(false)
+    clock.advance(DECLINE_UNDO_MS + DIGEST_QUIET_MS)
+    giveReason(b, 'Still no.')
     expect(told).toEqual([])
+  })
+
+  test('Undo in those seconds: it waits again as it was, the decision is gone, and nobody is told', () => {
+    const a = idOf(suggest('tpyo', 'typo', { group: 'g1' }, TOKEN))
+    const b = idOf(suggest('mistkae', 'mistake', { group: 'g1' }, TOKEN))
+    const ids = (decline(a, 'No.')?.body as { undoes: string[] }).undoes
+    expect(ids.sort()).toEqual([a, b].sort())
+    expect(pending()).toEqual([])
+    const back = undo(ids)
+    expect(back?.status).toBe(200)
+    expect((back?.body as { said: string }).said).toBe('Not declined: the 2 suggestions are waiting again.')
+    expect(pending().sort()).toEqual([a, b].sort())
+    expect(declinedNow()).toEqual([])
+    expect(listed()).not.toContain('declined by the author')
+    clock.advance(DECLINE_UNDO_MS + DIGEST_QUIET_MS)
+    expect(told).toEqual([])
+    /* Declined again later: said as any decline is. */
+    decline(a, 'No, really.')
+    clock.advance(DECLINE_UNDO_MS)
+    expect(told.map((one) => one.body)).toEqual([expect.stringContaining('Reason: "No, really."')])
+  })
+
+  test('Undo is refused once the seconds are over, and after a restart; the decision stands', () => {
+    const a = idOf(suggest('tpyo', 'typo', {}, TOKEN))
+    decline(a, 'No.')
+    expect(undoDecline(project, 'a-paper', a, Date.now() + DECLINE_UNDO_MS + 1)).toEqual({ ok: false, why: expect.stringContaining('can no longer be undone') })
+    restartProposals()
+    expect(undo([a])?.status).toBe(409)
+    expect(declinedNow().map((one) => one.id)).toEqual([a])
+    expect(pending()).toEqual([])
+  })
+
+  test('the page offers Undo for less time than the server takes it', () => {
+    expect(UNDO_SHOWN_MS).toBeLessThan(DECLINE_UNDO_MS)
+    expect(UNDO_SHOWN_MS).toBeGreaterThanOrEqual(3000)
   })
 
   test('the tool descriptions say a declined suggestion may carry the reason', () => {
@@ -372,13 +445,13 @@ describe('in the page: declining from the tag', () => {
   })
 })
 
-describe('in the page: the declined list', () => {
+describe('in the page: the history of what was declined', () => {
   const item = (over: Partial<Declined> = {}): Declined => ({
     id: 'd1', file: 'main.tex', old: 'tpyo', new: 'typo', why: 'Spelling.', at: 0, reason: '', count: 1, ...over,
   })
 
   test('a reason is drawn as text, never markup', () => {
-    const { container } = render(<DeclinedList list={[item({ reason: '<b>bold</b> <a href="x">link</a>' })]} onReason={async () => true} />)
+    const { container } = render(<DeclinedHistory list={[item({ reason: '<b>bold</b> <a href="x">link</a>' })]} onReason={async () => true} />)
     expect(container.querySelector('b')).toBeNull()
     expect(container.querySelector('a')).toBeNull()
     expect(container.querySelector('[data-declined-reason]')!.textContent).toBe('“<b>bold</b> <a href="x">link</a>”')
@@ -386,7 +459,7 @@ describe('in the page: the declined list', () => {
 
   test('Add reason opens a field; Enter saves it, Escape cancels', async () => {
     const saved: [string, string][] = []
-    render(<DeclinedList list={[item()]} onReason={async (id, reason) => (saved.push([id, reason]), true)} />)
+    render(<DeclinedHistory list={[item()]} onReason={async (id, reason) => (saved.push([id, reason]), true)} />)
     expect(screen.getByText('no reason given')).toBeTruthy()
     fireEvent.click(screen.getByText('Add reason'))
     let field = screen.getByLabelText('Why it was declined (optional)') as HTMLInputElement
@@ -405,7 +478,7 @@ describe('in the page: the declined list', () => {
   })
 
   test('a declined change with a reason offers to edit it, starting from what was said', () => {
-    render(<DeclinedList list={[item({ reason: 'Old reason' })]} onReason={async () => true} />)
+    render(<DeclinedHistory list={[item({ reason: 'Old reason' })]} onReason={async () => true} />)
     fireEvent.click(screen.getByText('Edit reason'))
     expect((screen.getByLabelText('Why it was declined (optional)') as HTMLInputElement).value).toBe('Old reason')
   })
@@ -413,7 +486,7 @@ describe('in the page: the declined list', () => {
   /* #72: who or what ended it, where it was, what it was, and the way back to it. */
   test('declined by you, set aside by an accepted change and withdrawn by the agent read differently', () => {
     const { container } = render(
-      <DeclinedList
+      <DeclinedHistory
         list={[item({ id: 'a' }), item({ id: 'b', how: 'superseded' }), item({ id: 'c', how: 'withdrawn' })]}
         onReason={async () => true}
       />,
@@ -429,7 +502,7 @@ describe('in the page: the declined list', () => {
     const shown: [string, number][] = []
     const long = 'harjoitustehtävän keskusteluna sen sijaan, että se olisi staattinen tehtävänanto, jonka opiskelija lukee'
     const { container } = render(
-      <DeclinedList
+      <DeclinedHistory
         list={[item({ file: 'chapters/2.tex', from: 120, old: long, new: 'Suuret kielimallit tekevät mahdolliseksi' })]}
         onReason={async () => true}
         sectionOf={(file, from) => (file === 'chapters/2.tex' && from === 120 ? 'Background' : null)}
@@ -442,8 +515,41 @@ describe('in the page: the declined list', () => {
     expect(shown).toEqual([['chapters/2.tex', 120]])
   })
 
-  test('nothing declined lately draws nothing', () => {
-    const { container } = render(<DeclinedList list={[]} onReason={async () => true} />)
+  test('nothing kept says so, in one line', () => {
+    const { container } = render(<DeclinedHistory list={[]} onReason={async () => true} />)
+    expect(container.textContent).toBe('Nothing declined is kept for this paper.')
+  })
+
+  test('each is folded to one line, newest first as given: who, the file, the section and when', () => {
+    const now = 10 * 60 * 60 * 1000
+    const { container } = render(
+      <DeclinedHistory
+        list={[item({ id: 'new', at: now - 2 * 60_000, from: 5 }), item({ id: 'old', at: now - 3 * 60 * 60_000 })]}
+        onReason={async () => true}
+        sectionOf={() => 'Background'}
+        now={now}
+      />,
+    )
+    const items = [...container.querySelectorAll('[data-declined-item]')]
+    expect(items.map((el) => el.getAttribute('data-declined-item'))).toEqual(['new', 'old'])
+    expect(items.every((el) => el.querySelector('details')!.open === false)).toBe(true)
+    expect(items[0]!.querySelector('summary')!.textContent).toBe('Declined by youmain.tex§ Background2 min ago')
+    expect(items[1]!.querySelector('[data-declined-when]')!.textContent).toBe('3 h ago')
+    /* Folded: the passage and the reason are inside, not on the line. */
+    expect(items[0]!.querySelector('summary [data-declined-change]')).toBeNull()
+  })
+})
+
+describe('in the page: the one line after Decline', () => {
+  test('what was declined and Undo; the agent is said to be told only when one is', () => {
+    const undone: string[][] = []
+    const { container, rerender } = render(<DeclineUndo undo={{ ids: ['a', 'b'], what: 'main.tex: “tpyo” → “typo” and 1 more', tells: true }} onUndo={(ids) => undone.push(ids)} onDone={() => {}} />)
+    expect(container.querySelector('[data-decline-undo-said]')!.textContent).toBe('Declined main.tex: “tpyo” → “typo” and 1 more. The agent that proposed it is told in a moment.')
+    fireEvent.click(screen.getByText('Undo'))
+    expect(undone).toEqual([['a', 'b']])
+    rerender(<DeclineUndo undo={{ ids: ['a'], what: 'main.tex: “x” → “y”', tells: false }} onUndo={() => {}} onDone={() => {}} />)
+    expect(container.querySelector('[data-decline-undo-said]')!.textContent).toBe('Declined main.tex: “x” → “y”.')
+    rerender(<DeclineUndo undo={null} onUndo={() => {}} onDone={() => {}} />)
     expect(container.innerHTML).toBe('')
   })
 })

@@ -25,7 +25,7 @@ export const HELP = {
         'Each change is shown where it stands: what leaves struck through, what comes underlined after it. Accept change or Decline (Cancel change) answers it; Edit opens a suggestion’s new text in a box. Enter and Esc answer the one in front; Next and Previous go across files.',
         'Beside an agent’s suggestion it says whether the paper compiles with it, tried in a scratch copy and never in your folder. Where it would not, Accept needs a second press; if the paper stops compiling after one, Cancel the last accepted change is offered.',
         'A change in several places has its buttons at each of them and is answered as one; the arrows on it, and Next and Previous, step through the places. Edit the new words and Accept my version stands beside Accept as suggested; Esc or a click elsewhere leaves editing and keeps what you typed.',
-        'Decline on an agent’s suggestion asks why, right there on its tag: write a line and press Enter, or press Enter or Decline again to decline without one. What was declined, set aside or withdrawn stays listed over the source for an hour, with Show to go back to it.',
+        'Decline asks why on the suggestion’s tag: write a line and press Enter, or press Enter again to decline without one. It leaves at once, with Undo for a few seconds; then the agent is told what and why. Changes › Declined keeps the history.',
         'View holds Source, Changes (every change waiting, in one list) or PDF, the chapter to open, Auto accept changes, Jump to next change, Show changes as suggested (to read without what leaves), and the compile log. Go lists every file and its sections. Run holds Compile and Commit.',
         'With no paper yet, start one from a template (Article, IEEE conference, Report or thesis) or copy a folder on this computer.',
         'Commit commits what you accepted, with the reasons, and leaves out what still waits for review. It never pushes.',
@@ -372,10 +372,11 @@ export const MANIFEST: Manifest = manifestSchema.parse({
        there that shows pages, under the host's rules. Only on a press, never by
        itself; without a host, or when the host declines, it opens in a new tab.
 
-       `agents:message` is `messages.notify` alone, from the server: when the
-       person has answered every suggestion an agent session filed on a file,
-       that session is told once what they decided, with the reasons for what
-       they declined (`tell.ts`, the protocol's follow-up digest). */
+       `agents:message` is `messages.notify` alone, from the server: a decline is
+       said to the agent session that filed it at once (once the seconds for
+       Undo are over), with the passage and the reason, a reason given later
+       following once; what was accepted is said once the person has answered
+       every suggestion it filed on a file (`tell.ts`, the protocol's follow-up digest). */
     uses: ['passage:set', 'showing:set', 'state:keep', 'parts:set', 'content:report', 'activity:report', 'address:open', 'agents:message'],
     /* What this module publishes for the others (protocol 2.21.0): documents for the parts of an
        epic, the chapter files each part has, in its `parts.json` (`chapters.ts`). A skill that needs

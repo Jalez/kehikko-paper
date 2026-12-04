@@ -737,19 +737,82 @@ describe('the source is left alone', () => {
     expect(kept).toBe(0)
   })
 
-  test('what is declined in the list joins what is listed over the source when the list is left', async () => {
+  /* 2.26.1: declines piled up over the source until they hid it. Nothing is drawn there any more. */
+  test('what is declined is drawn nowhere over the source, in the list or out of it; the history is under Declined, folded, newest first', async () => {
     const [a, b] = many()
+    /* Declined before the page opened: what used to be listed over the source. */
     elsewhere(a!.id, 'reject')
     await open(2)
-    const over = () => all('[data-declined-item]').map((el) => el.getAttribute('data-declined-item'))
-    expect(over()).toEqual([a!.id])
+    const history = () => all('[data-declined-item]').map((el) => el.getAttribute('data-declined-item'))
+    expect(history()).toEqual([])
+    expect($('[data-declined]')).toBeNull()
+    const was = still()
     click(decline(b!.id))
     click($('[data-change-decline-submit]', row(b!.id)))
     await waitFor(() => expect(rows()).toHaveLength(1))
     await wait(60)
-    expect(over()).toEqual([a!.id])
+    /* The source beside the list did not move. */
+    expect(still()).toEqual(was)
+    expect(history()).toEqual([])
     press('pane', 'source')
-    await waitFor(() => expect(over().sort()).toEqual([a!.id, b!.id].sort()))
+    await wait(60)
+    expect(history()).toEqual([])
+    expect($('[data-declined]')).toBeNull()
+    press('pane', 'changes')
+    await waitFor(() => expect($('[data-changes-filter="declined"]')).not.toBeNull())
+    expect($('[data-changes-filter="declined"]')!.textContent).toBe('Declined 2')
+    click($('[data-changes-filter="declined"]'))
+    await waitFor(() => expect(history()).toEqual([b!.id, a!.id]))
+    expect(rows()).toEqual([])
+    expect(all('[data-declined-item] details').every((el) => !(el as HTMLDetailsElement).open)).toBe(true)
+    /* And kept across a restart. */
+    restartProposals()
+    await hear()
+    expect(history()).toEqual([b!.id, a!.id])
+    click($('[data-changes-filter="all"]'))
+    await waitFor(() => expect(rows()).toHaveLength(1))
+  })
+
+  test('Decline: one line at the foot with Undo, for a few seconds; Undo puts it back where it was', async () => {
+    const [, b] = many()
+    await open(3)
+    click(decline(b!.id))
+    click($('[data-change-decline-submit]', row(b!.id)))
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    const line = $('[data-decline-undo]')!
+    expect(line.getAttribute('data-decline-undo')).toBe(b!.id)
+    expect(line.textContent).toContain('Declined main.tex: “Another claim” → “One more claim”.')
+    /* At the foot, under the panes, not over the source. */
+    expect(line.parentElement!.lastElementChild).toBe(line)
+    click($('[data-decline-undo-press]'))
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    expect($('[data-decline-undo]')).toBeNull()
+    expect(posted.filter((one) => one.path === '/api/review').map((one) => one.body)).toEqual([{ action: 'undecline', ids: [b!.id] }])
+    expect(outcomesFor(project, EPIC).filter((o) => o.state === 'rejected')).toEqual([])
+  })
+
+  test('the Undo line goes by itself', async () => {
+    const [, b] = many()
+    await open(3)
+    click(decline(b!.id))
+    click($('[data-change-decline-submit]', row(b!.id)))
+    await waitFor(() => expect($('[data-decline-undo]')).not.toBeNull())
+    await wait(4_700)
+    expect($('[data-decline-undo]')).toBeNull()
+  }, 10_000)
+
+  test('declined in another window: it leaves this one too, with no line, no card and no Undo here', async () => {
+    const [a] = many()
+    await open(3)
+    elsewhere(a!.id, 'reject')
+    await hear()
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    expect($('[data-decline-undo]')).toBeNull()
+    expect($('[data-declined]')).toBeNull()
+    /* Undone there: back here as well. */
+    answerAt('POST', '/api/review', q(), { action: 'undecline', ids: [a!.id] }, TICKET)
+    await hear()
+    await waitFor(() => expect(rows()).toHaveLength(3))
   })
 
   test('Show goes there, and to the version that was pressed', async () => {
