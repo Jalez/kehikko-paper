@@ -21,8 +21,10 @@ import {
   type Row,
   type Text,
 } from './change-list.ts'
+import { DECLINED, DeclinedHistory } from './declined.tsx'
 import { DRAWN, diffClass, piecesOf, segmentsOf, unseen, type Piece } from './editor/drawn.ts'
 import { DECLINE_REASON_MAX } from './editor/source-editor.tsx'
+import type { Declined } from './use-paper.ts'
 
 /**
  * Every change waiting on the paper, in one list (2.26.0, #90): what agents
@@ -76,8 +78,15 @@ export interface ChangesPaneProps {
   proposals: readonly Proposal[]
   /** How many there are in files that are not shown, the picked parts leaving them out. Said only where that leaves the list empty, as on the PDF. */
   outside: number
-  filter: Filter | null
-  onFilter(filter: Filter | null): void
+  /** Which changes are listed; `DECLINED` lists instead the history of what went without being accepted. */
+  filter: Filter | typeof DECLINED | null
+  onFilter(filter: Filter | typeof DECLINED | null): void
+  /** What went without being accepted, newest first: shown only under Declined (2.26.1). */
+  declined?: readonly Declined[]
+  /** Save (or clear) the reason on one the person declined; true when it was kept. */
+  onReason?(id: string, reason: string): Promise<boolean>
+  /** Go back to the passage one of the history was about. */
+  onShowDeclined?(file: string, from: number): void
   heard: boolean
   unread: string | null
   readOnly: string | null
@@ -113,11 +122,14 @@ const CHUNK = 40
 const MOVED_MS = 500
 
 const KINDS: Record<Filter, string> = { staged: 'Suggested', disk: 'In the files', stale: 'Out of date' }
+const NO_DECLINED: readonly Declined[] = []
 
 export function ChangesPane(props: ChangesPaneProps) {
   const { cards: all, filter, memory, control } = props
   const counts = useMemo(() => countsOf(all), [all])
-  const cards = useMemo(() => filtered(all, filter), [all, filter])
+  const history = filter === DECLINED
+  const cards = useMemo(() => (filter === DECLINED ? [] : filtered(all, filter)), [all, filter])
+  const declined = props.declined ?? NO_DECLINED
   const order = useMemo(() => rowsOf(cards).map((p) => p.id), [cards])
 
   const [current, setCurrent] = useState<string | null>(memory.at)
@@ -412,7 +424,7 @@ export function ChangesPane(props: ChangesPaneProps) {
         : props.outside
           ? 'No change is waiting in the files shown.'
           : 'No change is waiting on this paper.'
-      : cards.length === 0
+      : cards.length === 0 && !history
         ? 'None of these is left.'
         : null
 
@@ -422,12 +434,16 @@ export function ChangesPane(props: ChangesPaneProps) {
         <span role="status" className={says !== null ? 'sr-only' : 'min-w-0 font-medium'} data-changes-count>
           {says ?? countsSaid(counts)}
         </span>
-        {(shown.length > 1 || filter !== null) && (
+        {(shown.length > 1 || filter !== null || declined.length > 0) && (
           <span role="group" aria-label="Which changes are listed" className="flex min-w-0 flex-wrap gap-1">
             <FilterButton on={filter === null} says={`All ${counts.changes}`} name="all" onPress={() => props.onFilter(null)} />
             {FILTERS.filter((one) => counts.by[one] > 0 || filter === one).map((one) => (
               <FilterButton key={one} on={filter === one} says={`${KINDS[one]} ${counts.by[one]}`} name={one} onPress={() => props.onFilter(filter === one ? null : one)} />
             ))}
+            {/* The history, out of the way: listed only when asked, never over the source (2.26.1). */}
+            {(declined.length > 0 || history) && (
+              <FilterButton on={history} says={`Declined ${declined.length}`} name={DECLINED} onPress={() => props.onFilter(history ? null : DECLINED)} />
+            )}
           </span>
         )}
         {props.children}
@@ -443,15 +459,19 @@ export function ChangesPane(props: ChangesPaneProps) {
         </p>
       )}
       <div ref={scroller} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]" onScroll={measure} data-changes-scroller>
-        {says !== null && (
+        {says !== null && !history && (
           <p tabIndex={-1} className="text-muted-foreground p-3 outline-none" data-changes-empty>
             {says}
             {props.heard && all.length === 0 && !props.unread && props.auto ? ' Auto accept is on: changes are taken in as they arrive.' : ''}
           </p>
         )}
-        <ol className="m-0 list-none p-0" data-changes-drawn={drawn.length} data-changes-of={cards.length}>
-          {list}
-        </ol>
+        {history ? (
+          <DeclinedHistory list={declined} onReason={props.onReason ?? (async () => false)} sectionOf={props.sectionOf} {...(props.onShowDeclined ? { onShow: props.onShowDeclined } : {})} />
+        ) : (
+          <ol className="m-0 list-none p-0" data-changes-drawn={drawn.length} data-changes-of={cards.length}>
+            {list}
+          </ol>
+        )}
       </div>
     </div>
   )

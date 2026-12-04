@@ -413,28 +413,29 @@ export function noteUndone(project: string, epic: string, ids: readonly string[]
   outcomes.set(at, list.map((o) => (ids.includes(o.id) && o.state === 'accepted' ? { ...o, undoneAt: Date.now() } : o)))
 }
 
-/** How long a declined suggestion stays listed in the page, where its reason can still be written. */
-export const DECLINED_LISTED_MS = 60 * 60 * 1000
-
 /**
- * What became of the suggestions that went without being accepted lately, newest first (#72):
- * declined by the person, set aside because the person accepted a change to the same words, or
- * withdrawn by the agent that filed it. Three different things, and the page says which: a list
- * that called all of them "declined" made a decision nobody took look like the person's.
- * A suggestion dropped because the text it was about changed is said where it happens and not here.
+ * What became of the suggestions that went without being accepted, newest first (#72): declined
+ * by the person, set aside because the person accepted a change to the same words, or withdrawn by
+ * the agent that filed it. Three different things, and the page says which: a list that called all
+ * of them "declined" made a decision nobody took look like the person's. A suggestion dropped
+ * because the text it was about changed is said where it happens and not here.
+ *
+ * The history (2.26.1): every one still kept (`MAX_OUTCOMES` outcomes of a paper), not an hour of
+ * them. The page shows it only when asked, under the Changes pane's Declined; it was drawn over
+ * the source until then, and piled up there.
  */
-export function declinedLately(project: string, epic: string, now: number = Date.now()): Outcome[] {
+export function declinedKept(project: string, epic: string): Outcome[] {
   const seen = new Set<string>()
   return outcomesFor(project, epic).filter((o) => {
     const listed = o.state === 'rejected' || o.state === 'withdrawn' || (o.state === 'dropped' && o.supersededBy !== undefined)
-    if (!listed || now - (o.declinedAt ?? o.at) > DECLINED_LISTED_MS) return false
+    if (!listed) return false
     /* A group is one decision: listed once, by its first member. */
     if (o.group) {
       if (seen.has(o.group)) return false
       seen.add(o.group)
     }
     return true
-  }).slice(0, 5)
+  })
 }
 
 /**
@@ -480,6 +481,7 @@ export function settle(
 ): void {
   const one = heldFor(project, epic).find((p) => p.id === id)
   if (one) note(project, epic, one, state, extra)
+  if (one && state === 'rejected') keepForUndo(key(project, epic), one)
   drop(project, epic, id)
   /* Told after it has left the pending list, so a listener asking what is still open does not count it. */
   const outcome = one ? (outcomes.get(key(project, epic)) ?? []).findLast((o) => o.id === id) : undefined
@@ -491,6 +493,71 @@ export function settle(
         /* A listener that failed is its own problem, not the decision's. */
       }
     }
+  }
+}
+
+/**
+ * How long after Decline the person can take it back (2.26.1): the page offers Undo for this
+ * long, and the agent that filed it is told once it is over (`tell.ts`), so an Undo is never a
+ * second message taking back the first.
+ */
+export const DECLINE_UNDO_MS = 5_000
+
+/**
+ * A suggestion just declined, as it was held, for as long as Undo is offered. In this process's
+ * memory only: a restart in those seconds costs the Undo, never the decision, which is kept.
+ */
+const undoable = new Map<string, { at: string; proposal: Proposal; until: number }>()
+const MAX_UNDOABLE = 200
+
+function keepForUndo(at: string, proposal: Proposal): void {
+  const now = Date.now()
+  for (const [id, one] of undoable) if (one.until < now) undoable.delete(id)
+  undoable.delete(proposal.id)
+  undoable.set(proposal.id, { at, proposal, until: now + DECLINE_UNDO_MS })
+  while (undoable.size > MAX_UNDOABLE) undoable.delete(undoable.keys().next().value!)
+}
+
+/**
+ * Take back a decline made moments ago: the suggestion, and every one of its group declined with
+ * it, waits again exactly as it was held, and the decision is forgotten. Answers the ids put back,
+ * or why not. After `DECLINE_UNDO_MS`, or a restart, it is too late: the decision stands and is
+ * kept like any other.
+ */
+export function undoDecline(project: string, epic: string, id: string, now: number = Date.now()): { ok: true; ids: string[] } | { ok: false; why: string } {
+  const at = key(project, epic)
+  const trouble = storeTrouble(project, epic)
+  if (trouble) return { ok: false, why: trouble }
+  const me = undoable.get(id)
+  if (!me || me.at !== at || me.until < now) return { ok: false, why: 'That decline can no longer be undone. It is kept with the declined suggestions.' }
+  const group = me.proposal.group
+  const back = [...undoable.values()].filter((one) => one.at === at && one.until >= now && (one.proposal.id === id || (group !== undefined && one.proposal.group === group)))
+  const ids = back.map((one) => one.proposal.id)
+  const held = pending.get(at) ?? []
+  pending.set(at, [...held.filter((p) => !ids.includes(p.id)), ...back.map((one) => one.proposal)])
+  /* The decision itself goes: the last outcome of each, which is the decline. */
+  const list = outcomes.get(at) ?? []
+  const last = new Map(ids.map((one) => [one, list.findLastIndex((o) => o.id === one && o.state === 'rejected')]))
+  outcomes.set(at, list.filter((o, n) => last.get(o.id) !== n))
+  for (const one of ids) undoable.delete(one)
+  for (const listener of undoneListeners) {
+    try {
+      listener(project, epic, ids)
+    } catch {
+      /* As for a settled listener. */
+    }
+  }
+  return { ok: true, ids }
+}
+
+type UndoneListener = (project: string, epic: string, ids: readonly string[]) => void
+const undoneListeners = new Set<UndoneListener>()
+
+/** Hear of a decline taken back (`tell.ts`: what was waiting to be said goes unsaid). The function returned stops. */
+export function onDeclineUndone(listener: UndoneListener): () => void {
+  undoneListeners.add(listener)
+  return () => {
+    undoneListeners.delete(listener)
   }
 }
 
@@ -896,6 +963,7 @@ export function forgetAllProposals(): void {
   aside.clear()
   filers.clear()
   beside.clear()
+  undoable.clear()
 }
 
 /**
@@ -909,4 +977,5 @@ export function restartProposals(): void {
   aside.clear()
   filers.clear()
   beside.clear()
+  undoable.clear()
 }

@@ -95,7 +95,10 @@ export interface ReviewFacts {
   accepted: { n: number; file: string; old: string; new: string; why: string; at: number; by: 'author' | 'auto'; kind: string }[]
   /** Files left out of the comparison, and why. */
   untracked: { file: string; why: string }[]
-  /** Suggestions declined, set aside or withdrawn lately, newest first, with the reason given for a declined one ('' for none). */
+  /**
+   * Suggestions declined, set aside or withdrawn, newest first, with the reason given for a declined one ('' for none):
+   * the history the Changes pane shows under Declined, never over the source (2.26.1).
+   */
   declined: Declined[]
   /** Whether the paper compiles with every suggestion accepted together. Null when nothing is said of it. */
   together: Check | null
@@ -110,9 +113,13 @@ export interface Answered {
   changed: boolean
   /** Not taken, because the paper would not compile with it: the sentence. A second press takes it anyway. */
   breaks: string | null
+  /** A decline: every suggestion this press declined, which Undo puts back while it is offered. */
+  undoes?: string[]
+  /** A decline: whether an agent session that filed it is there to be told. */
+  tells?: boolean
 }
 
-/** One suggestion the person declined, as the page lists it while a reason can still be given. */
+/** One suggestion that went without being accepted, as the history of them lists it. */
 export interface Declined {
   id: string
   file: string
@@ -504,7 +511,10 @@ export function usePaper(framed: boolean) {
         if (next) setFacts(next)
         if (body.paper) setPaper(body.paper as Paper)
         setSaid(body.ok === true ? String(body.said ?? '') : String(body.error ?? 'That suggestion was not answered.'))
-        return left ? { left, ok: body.ok === true, changed: body.changed === true, breaks: body.breaks === true ? String(body.says ?? body.error ?? '') : null } : null
+        const undoes = Array.isArray(body.undoes) ? (body.undoes as unknown[]).filter((one): one is string => typeof one === 'string') : []
+        return left
+          ? { left, ok: body.ok === true, changed: body.changed === true, breaks: body.breaks === true ? String(body.says ?? body.error ?? '') : null, ...(undoes.length ? { undoes, tells: body.tells === true } : {}) }
+          : null
       } catch (e) {
         setSaid(`That suggestion could not be answered: ${(e as Error).message}`)
         return null

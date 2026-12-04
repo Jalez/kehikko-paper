@@ -26,7 +26,7 @@ import { footerItems } from './footer.ts'
 import { headerOf } from './header.ts'
 import { byteAt, indexAt, lineAt, startOfLine, textOfLine, toDisk } from './lib/offsets.ts'
 import { jumpsOf, sectionAt, sectionsOf } from './lib/sections.ts'
-import { DeclinedList } from './declined.tsx'
+import { DECLINED, DeclineUndo, UNDO_SHOWN_MS, declinedWhat } from './declined.tsx'
 import { pdfIsOf } from './pdf/of.ts'
 import type { PdfMark, Preview } from './pdf/pdf-view.tsx'
 import { endOfPick, placeWord, wholeWords } from './pdf/words.ts'
@@ -1952,6 +1952,10 @@ export function Workspace({
           return
         }
         left = done.left
+        /* Declined, and gone from the view at once: Undo for a few seconds, then the agent is told. */
+        if (decision === 'reject' && done.ok && done.undoes?.length) {
+          setUndo({ ids: done.undoes, what: declinedWhat(me.file, me.asked?.find ?? me.was_text, me.asked?.replace ?? me.text, done.undoes.length), tells: done.tells === true, n: Date.now() })
+        }
       }
       setAnyway((was) => (was?.key === stop.key ? null : was))
       /* A version that was not set aside is still waiting, with what was typed for it. */
@@ -2094,7 +2098,7 @@ export function Workspace({
   /* Every change there is, in the files shown (the narrowing rule); with nothing picked, in whatever file. */
   const inList = useMemo(() => (focus ? proposals.filter((p) => listed.includes(p.file)) : proposals), [focus, listed, proposals])
   const cards = useMemo(() => cardsOf(inList, listed), [inList, listed])
-  const [filter, setFilter] = useState<Filter | null>(null)
+  const [filter, setFilter] = useState<Filter | typeof DECLINED | null>(null)
   const listMemory = useRef(newMemory())
   const pane = useRef<PaneControl | null>(null)
   useLayoutEffect(() => {
@@ -2106,11 +2110,20 @@ export function Workspace({
   useEffect(() => {
     if (!listOpen) setListAt(null)
   }, [listOpen])
-  /* What was declined lately is listed over the source, and pushes it down: what is declined in the list joins it when
-     the list is left, so that the source beside it does not move. */
-  const declinedIds = useRef(new Set<string>())
-  if (!listOpen) declinedIds.current = new Set(wire.facts.declined.map((one) => one.id))
-  const declinedShown = listOpen ? wire.facts.declined.filter((one) => declinedIds.current.has(one.id)) : wire.facts.declined
+  /* What went without being accepted is never drawn over the source (2.26.1): it piled up there and pushed the
+     source down. A decline leaves the view at once, Undo is offered on one line at the foot for a few seconds,
+     and the history is under the Changes pane's Declined. */
+  const [undo, setUndo] = useState<{ ids: string[]; what: string; tells: boolean; n: number } | null>(null)
+  useEffect(() => {
+    if (!undo) return
+    const timer = setTimeout(() => setUndo((was) => (was?.n === undo.n ? null : was)), UNDO_SHOWN_MS)
+    return () => clearTimeout(timer)
+  }, [undo])
+  useLayoutEffect(() => setUndo(null), [paper.epic])
+  const undoDecline = useCallback(async (ids: string[]) => {
+    setUndo(null)
+    await wire.review({ action: 'undecline', ids })
+  }, [wire])
   /* The text a change is drawn against, for every file one is in. Typing in the source beside the list is never held up by it. */
   const openable = useMemo(() => filesOf(paper), [paper])
   const listFiles = listOpen ? [...new Set(inList.map((p) => p.file))].filter((name) => openable.includes(name)).join('\n') : ''
@@ -2749,12 +2762,6 @@ export function Workspace({
             {fallback && <HeaderFallback items={items} onPress={press} className={cn('relative shrink-0', footed && 'ml-auto')} />}
           </div>
           )}
-          <DeclinedList
-            list={declinedShown}
-            onReason={(id, reason) => wire.review({ action: 'decline-reason', id, reason })}
-            sectionOf={(name, from) => sectionAt(sections, name, from)?.title ?? null}
-            onShow={(name, from) => go({ file: name, bytes: { from, to: from }, focus: true })}
-          />
           <div ref={editorBox} className="min-h-0 flex-1" data-regions={columned ? regions.length : undefined} data-mounted={columned ? mountedCount : undefined}>
             {!doc && !columned ? (
               <p className="text-muted-foreground p-3 text-xs">Opening {file}…</p>
@@ -2807,6 +2814,14 @@ export function Workspace({
             onEdit={editListed}
             onEdited={editedListed}
             onDraft={draftListed}
+            declined={wire.facts.declined}
+            onReason={(id, reason) => wire.review({ action: 'decline-reason', id, reason })}
+            onShowDeclined={(name, from) => {
+              if (!openable.includes(name)) return
+              wandered()
+              go({ file: name, bytes: { from, to: from }, focus: true })
+              setTab('source')
+            }}
           >
             {fallback && <HeaderFallback items={items} onPress={press} className="relative ml-auto shrink-0 @min-[720px]:hidden" />}
           </ChangesPane>
@@ -2922,6 +2937,8 @@ export function Workspace({
           </div>
         </div>
       </div>
+      {/* At the foot, under both panes: nothing above it moves when it comes or goes. */}
+      <DeclineUndo undo={undo} onUndo={undoDecline} onDone={() => setUndo(null)} />
     </div>
   )
 }
