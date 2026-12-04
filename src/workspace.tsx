@@ -42,7 +42,6 @@ import type { PressHandler, usePaper } from './use-paper.ts'
 import { join, usePublishedPassage, type Highlighted, type Sheet } from './use-published-passage.ts'
 import { useSource, type Landed } from './use-source.ts'
 import { useTheme } from './use-theme.ts'
-import { reducedMotion } from './lib/scroll.ts'
 
 /**
  * A paper being worked on: its source in an editor, its compiled PDF beside it.
@@ -159,8 +158,8 @@ interface Going {
   topCol?: number
   /** How many pixels of the row that byte is on were above the top of the editor. */
   past?: number
-  /** A move it takes is one short glide (none under reduced motion): the walk to the next change. */
-  smooth?: boolean
+  /** Only the caret (or selection) goes there: no pane is scrolled. A press or a drag on the PDF. */
+  stay?: boolean
 }
 
 export function Workspace({
@@ -297,10 +296,11 @@ export function Workspace({
     const was = placeWas(standingIn(), paper.epic, wire.kept.current, standingAs())
     if (was) setTab(was.tab)
     const next = fileOnOpening(focusRef.current, paper.files, was?.file ?? null)
-    if (next !== null) openAt(next)
+    /* Opened, not gone to: opening the paper scrolls nothing. */
+    if (next !== null) source.open(next)
     /* The scroll is put back by the line and column that were at the top of the
        column (`anchorWas`): not by bytes, which only mean something against the
-       very text they were counted in, and held there while the layout settles.
+       very text they were counted in. One scroll of the editor's own; no hold.
        For a file that is still the one it was — a place is not guessed at. */
     const anchor = anchorWas(standingIn(), paper.epic)
     /* The file at the top of the column need not be the one being edited: in
@@ -311,9 +311,8 @@ export function Workspace({
     const shown = anchor !== null && (anchor.file === opening || fileOnOpening(focusRef.current, paper.files, anchor.file) === anchor.file)
     const own = anchor && shown ? spotWas(standingIn(), paper.epic, anchor.file) : null
     if (anchor && own && own.hash === paper.hashes[anchor.file]) {
-      if (anchor.file !== opening) openAt(anchor.file)
+      if (anchor.file !== opening) source.open(anchor.file)
       restoring.current = true
-      if (anchor.file === was?.file) putBack.current = { file: anchor.file, from: own.from, to: own.to }
       setGoing({
         file: anchor.file,
         bytes: { from: own.from, to: own.to },
@@ -329,7 +328,6 @@ export function Workspace({
     if (anchor) forgetAnchor(standingIn(), paper.epic)
     const spot = was && was.file === (next ?? MAIN_FILE) ? spotWas(standingIn(), paper.epic, was.file) : null
     if (!was || !spot || spot.hash !== paper.hashes[was.file]) return
-    putBack.current = { file: was.file, from: spot.from, to: spot.to }
     if (spot.top !== null) scrolled.current = { file: was.file, top: spot.top, past: spot.past }
     setGoing({ file: was.file, bytes: { from: spot.from, to: spot.to }, top: spot.top, past: spot.past, select: true, focus: false })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -428,15 +426,15 @@ export function Workspace({
   const unseen = useRef(false)
   const editorBox = useRef<HTMLDivElement>(null)
   const [selection, setSelection] = useState({ from: 0, to: 0 })
-  const [jump, setJump] = useState<{ file: string; from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean } | null>(null)
-  /** Which file was OPENED (not scrolled to), once per nonce: the column brings its region to the top. */
-  const [located, setLocated] = useState<{ file: string; nonce: number; at?: number; start?: boolean } | null>(null)
+  const [jump, setJump] = useState<{ file: string; from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean; stay?: boolean } | null>(null)
   /** Whether the source is laid out beside whatever tab is in front: then going to a place in it needs no other tab. */
   const sourceInSight = () => (editorBox.current?.offsetWidth ?? 0) > 0
+  /* A file picked (the header, the footer, the ticks, opening the paper): opened, and its first line brought into
+     view like any place gone to — the caret is left alone. */
   const openAt = useCallback(
     (name: string) => {
       source.open(name)
-      setLocated((was) => ({ file: name, nonce: (was?.nonce ?? 0) + 1 }))
+      setGoing({ file: name, bytes: { from: 0, to: 0 }, foreign: true })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [source.open],
@@ -451,8 +449,6 @@ export function Workspace({
   const restoringTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** The byte at the top of the editor, as the editor last said it, the file it is a byte of, and how far past the top its row is. */
   const scrolled = useRef<{ file: string; top: number; past: number } | null>(null)
-  /** The selection that was put back on opening: not the person selecting, so not a reason to turn the PDF to it. */
-  const putBack = useRef<{ file: string; from: number; to: number } | null>(null)
   /** Somebody else's anchor, in bytes of a file of this paper. */
   const [theirs, setForeign] = useState<{ file: string; from: number; to: number; quoted: string } | null>(null)
   /**
@@ -464,10 +460,10 @@ export function Workspace({
    * it IS that: a place somebody else chose. What the canvas points at
    * outranks it, and going anywhere of one's own accord takes it down.
    *
-   * Unlike a passage somebody pointed at, it does not turn the PDF to itself:
-   * nobody here asked, and the person may be reading another page. `reveal`
-   * is the exception — a change they walked or pressed to. One that landed
-   * because they pressed Accept is not: they did not ask to go anywhere.
+   * Unlike a passage somebody pointed at, it never turns the PDF to itself:
+   * not one that arrived or landed, not one the person pressed on or walked
+   * to in the source. The PDF moves only for a go-to that is the PDF's: Show
+   * in PDF, a link in it, a passage the canvas points at.
    *
    * `parts` are the pieces of the change itself, when it is more than one: a
    * group of edits, the hunks one write made. Each is marked on the PDF where
@@ -539,14 +535,15 @@ export function Workspace({
     setSelection({ from: 0, to: 0 })
   }, [file, paper.epic])
 
-  /** When a place was last gone to, and when the person last typed: what `keepStill` leaves alone. */
-  const wentAt = useRef(0)
-  const typedAt = useRef(0)
+  /**
+   * Go to a place the person asked for (a row of the list, Next or Previous, a jump link, a section): the file is
+   * opened — made the active region of the column, so it is drawn, without scrolling anything — and once its text
+   * is here the editor is told where (below), and brings it into view with ONE scroll of its own, by as little as
+   * it takes. Nothing else moves the source.
+   */
   const go = useCallback(
     (target: Going) => {
       userAt.current = Date.now()
-      wentAt.current = Date.now()
-      /* Opened, and the column told where in it once the place is known (below): not sent to the file's top first. */
       source.open(target.file)
       setGoing(target)
     },
@@ -594,11 +591,8 @@ export function Workspace({
         restoring.current = false
       }, 13_000)
     }
-    /* The column, where the place is out of its sight, takes it straight there in one move — before the editor's
-       own jump, which then has at most the column's estimate to make good. A place put back goes to the top. */
-    setLocated((was) => ({ file: going.file, nonce: (was?.nonce ?? 0) + 1, ...(typeof top.top === 'number' ? { at: top.top, start: true } : { at: from }) }))
-    setJump((was) => ({ file: going.file, from, to, nonce: (was?.nonce ?? 0) + 1, select: going.select && to > from, focus: going.focus, keep: going.foreign, ...(going.smooth ? { smooth: true } : {}), ...top }))
-    if (tabRef.current !== 'source' && !sourceInSight()) unseen.current = true
+    setJump((was) => ({ file: going.file, from, to, nonce: (was?.nonce ?? 0) + 1, select: going.select && to > from, focus: going.focus, keep: going.foreign, ...(going.stay ? { stay: true } : {}), ...top }))
+    if (!going.stay && tabRef.current !== 'source' && !sourceInSight()) unseen.current = true
     setGoing(null)
   }, [going, file, doc])
 
@@ -1081,10 +1075,8 @@ export function Workspace({
   /* `part` says which PDF the mark to go to is on: the other one is not scrolled. */
   const [reveal, setReveal] = useState<{ nonce: number; part: boolean } | null>(null)
   const turnTo = useCallback(() => setReveal((was) => ({ nonce: (was?.nonce ?? 0) + 1, part: screen.current !== null })), [])
-  /* Set by "Show in PDF": reveal even though only a caret is placed. */
+  /* Set by "Show in PDF": the one thing in the source that turns the PDF. */
   const wanted = useRef(false)
-  /** The selection the PDF was last asked about, and the text it was in: only a selection the person moved is followed. */
-  const selectionFollowed = useRef<{ file: string; text: string; from: number; to: number; words: string } | null>(null)
   const [asked, setAsked] = useState(0)
 
   const ask = useCallback(
@@ -1108,35 +1100,14 @@ export function Workspace({
       return
     }
     let stopped = false
-    /* The selection THIS ask is about, read now with the lines it asks for — not when the answer comes back:
-       by then the person may have selected something else, the page drawn it and this ask not yet been
-       called off (that happens after the render), and a caret's answer read as the new selection's would
-       record the selection as followed without following it. */
-    const now = spot.current
-    /* What it selects, in words: a selection that only moved with the text round it selects the same words. */
-    const words = text.slice(from, to)
     const timer = setTimeout(() => {
       void ask(file, fromLine, toLine, wanted.current)
         .then((rects) => {
           if (stopped) return
           setOwnRects({ of: buildId, rects })
-          /* A SELECTION is followed; a caret moving is not, or the page would
-             slide under every arrow key. Nor is the selection this page put
-             back itself: the PDF was put back too, to where IT was. */
-          const back = putBack.current
-          const restored = back !== null && back.file === now.file && back.from === now.from && back.to === now.to
-          /* Nor one that only stands where it stood: a compile that lands (the same place in the same text), or
-             text that landed round it and carried it along (the same words in another text), is not the person
-             selecting, and the PDF stays on the page they are reading. Any other text change is no reason not
-             to follow: the page's text arriving or changing between two selections of the person's swallowed
-             the second one (the 2.26.2 release run). */
-          const last = selectionFollowed.current
-          const same =
-            last !== null &&
-            last.file === now.file &&
-            (last.text === now.text ? last.from === now.from && last.to === now.to : last.words === words)
-          selectionFollowed.current = { file: now.file, text: now.text, from: now.from, to: now.to, words }
-          if (rects.length && ((selecting && !restored && !same) || wanted.current)) turnTo()
+          /* The caret or selection is MARKED on the PDF and the page is not turned to it: a click or a drag in
+             the source moves nothing in either pane. Show in PDF is how it is gone to. */
+          if (rects.length && wanted.current) turnTo()
           wanted.current = false
         })
         .catch(() => {})
@@ -1170,7 +1141,7 @@ export function Workspace({
      put by the table when it lands — this effect runs again on the new build
      with nothing pressed. */
   const behind = foreign !== null && !pdfIsOf(onPart ? partDrawn.pdf : build?.pdf, foreign.file, foreignDoc)
-  const turns = theirs !== null || noted?.reveal === true
+  const turns = theirs !== null
   /* The passage the PDF was last turned to without its table, so that going
      behind again under the same passage — a key typed — does not turn it again. */
   const turnedFor = useRef('')
@@ -1289,6 +1260,16 @@ export function Workspace({
 
   /* ---- PDF to source ---------------------------------------------------- */
 
+  /* A double press on the PDF is asking for the source (`onOpen`): the tab, and the place the press selected
+     brought into view — the one go-to a press on the PDF makes. Its presses' answers may come before or after it. */
+  const openedAt = useRef(0)
+  const stayedAt = useRef(0)
+  const openSource = useCallback(() => {
+    openedAt.current = Date.now()
+    setTab('source')
+    if (Date.now() - stayedAt.current < OPEN_MS) setJump((was) => (was?.stay ? { ...was, nonce: was.nonce + 1, stay: false, keep: true } : was))
+  }, [])
+
   const onPoint = useCallback(
     (at: { page: number; x: number; y: number; word: string | null }) => {
       /* `at.page` is a sheet of the PDF that was pressed, and that PDF is the one asked. */
@@ -1301,12 +1282,12 @@ export function Workspace({
             return
           }
           wandered()
-          /* The tab is left where it is. The press selects the word in the
-             source, and that selection is what is marked on the page that was
-             pressed: turning to the Source tab here took the person away from
-             the very thing they had just marked. A double press is how the
-             source is asked for — see `onOpen`. */
-          go({ file: found.file, line: found.line, word: at.word, select: true, focus: true })
+          /* The tab is left where it is, and nothing scrolls or takes the focus, in either pane: the press
+             selects the word in the source, and that selection is what is marked on the page that was
+             pressed. A double press is how the source is asked for — see `onOpen`. */
+          const opened = Date.now() - openedAt.current < OPEN_MS
+          if (!opened) stayedAt.current = Date.now()
+          go({ file: found.file, line: found.line, word: at.word, select: true, focus: false, ...(opened ? {} : { stay: true }) })
         })
         .catch(() => {})
     },
@@ -1335,8 +1316,8 @@ export function Workspace({
         }
         wandered()
         const until = start && end && end.file === start.file && end.line >= start.line ? { line: end.line, word: end.word } : { line: anchor.line, word: null }
-        /* Not focused: the person is reading the PDF, and the words they selected stay selected there to be copied. */
-        go({ file: anchor.file, line: anchor.line, word: anchor.word, until, select: true, focus: false })
+        /* Not focused and not scrolled: the person is reading the PDF, and the words they selected stay selected there to be copied. */
+        go({ file: anchor.file, line: anchor.line, word: anchor.word, until, select: true, focus: false, stay: true })
       })
     },
     [paper.epic, go, setSaid, wandered],
@@ -1528,7 +1509,7 @@ export function Workspace({
   useEffect(() => {
     if (failedAt !== null) askAgain()
   }, [failedAt, askAgain])
-  /* Set by a press on Accept: what lands next was asked for, and the PDF may turn to it. */
+  /* Set by a press on Accept: what lands next was asked for, and is not news on the line at the foot. */
   const accepted = useRef(false)
   useEffect(() => {
     if (!landedChange) return
@@ -1544,8 +1525,6 @@ export function Workspace({
         from: byteAt(held.text, landedChange.from, held.eol),
         to: byteAt(held.text, landedChange.to, held.eol),
         parts: landedChange.parts?.map((one) => ({ from: byteAt(held.text, one.from, held.eol), to: byteAt(held.text, one.to, held.eol) })),
-        /* Not turned to, though it was the person's own accept: the PDF stays on the page they are reading. */
-        reveal: false,
       },
       keeps ? null : `${landedChange.file} changed on disk. What changed is marked.`,
     )
@@ -1784,31 +1763,27 @@ export function Workspace({
   /* The tag the person is led to by "Jump to next change" is armed once the
      editor has taken the focus: the editor being left blurs, and a blur ends
      arming, so it is set after the jump has landed. */
-  const [smooth, setSmooth] = useState(0)
   const armSoon = useRef<ReturnType<typeof setTimeout> | null>(null)
   const visit = useCallback(
-    (stop: { key: string; file: string; lead: Proposal; members?: readonly Proposal[] }, options: { arm?: boolean; smooth?: boolean; member?: Proposal; stay?: boolean } = {}) => {
+    (stop: { key: string; file: string; lead: Proposal; members?: readonly Proposal[] }, options: { arm?: boolean; member?: Proposal; stay?: boolean } = {}) => {
       const member = options.member ?? stop.lead
       setNavigated({ key: stop.key, id: member.id })
       /* Gone elsewhere: what was pressed once there is not half accepted. */
       setAnyway((was) => (was?.key === stop.key ? was : null))
       leaveEditing()
       wandered()
-      const smoothly = options.smooth === true && !reducedMotion()
-      if (smoothly) setSmooth((n) => n + 1)
       /* The same path as Go to a section: the file is opened (what was typed in
-         the one left is held, not lost), the place brought into sight by the
-         least distance — not at all when it is in sight already — and focused. */
-      go({ file: member.file, bytes: { from: member.from, to: member.to }, focus: true, ...(smoothly ? { smooth: true } : {}) })
+         the one left is held, not lost), the place brought into view by one
+         scroll — none when it is in view already — and focused. */
+      go({ file: member.file, bytes: { from: member.from, to: member.to }, focus: true })
       if (!options.stay) setTab('source')
       if (armSoon.current) clearTimeout(armSoon.current)
       /* The PDF is marked at the change itself — each member's own words, and
-         not the text between them — and turned to it: the person asked to be
-         taken there. The caret landing on it is the page going there, which
-         would take that mark down: for a moment that is not the person
-         wandering off. */
+         not the text between them — and not turned to it: the go-to was the
+         source's. The caret landing on it is the page going there, which would
+         take that mark down: for a moment that is not the person wandering off. */
       walkedUntil.current = Date.now() + 5000
-      setNoted(notedOf(stop, true, member))
+      setNoted(notedOf(stop, member))
       /* For a run begun with the pointer the tag is armed once the editor has taken the focus: the editor being left blurs, and a blur ends arming. */
       if (options.arm) {
         armSoon.current = setTimeout(() => {
@@ -1862,9 +1837,11 @@ export function Workspace({
   /* Answer a stop: the current one (header, keys), the one whose tag was
      pressed, or a row (`rowId`) of the list of changes. One path;
      `onKey` and `rowId` only say which it is, and what is done with the view
-     afterwards: from the list nothing is gone to. */
+     afterwards: from the list nothing is gone to, and from a press in the
+     source (`inPlace`: the tag's own Accept or Decline) nothing either — a
+     click in the source moves nothing in either pane. */
   const answerCurrent = useCallback(
-    async (decision: 'accept' | 'reject', onKey?: string, confirm?: boolean, reason?: string, asFiled?: boolean, rowId?: string) => {
+    async (decision: 'accept' | 'reject', onKey?: string, confirm?: boolean, reason?: string, asFiled?: boolean, rowId?: string, inPlace?: boolean) => {
       const row = rowId === undefined ? undefined : proposalsNow.current.find((p) => p.id === rowId)
       if (rowId !== undefined && !row) return
       const header = onKey === undefined && !row
@@ -2006,7 +1983,7 @@ export function Workspace({
       /* Jump to next change is the person's setting (default on). Off: stay
          where the decision was made. The next one is the next in reading order
          after this one, in whatever file it is, wrapping to the first. */
-      if (!jumpNow.current) {
+      if (!jumpNow.current || inPlace) {
         setArmed(null)
         return
       }
@@ -2022,7 +1999,7 @@ export function Workspace({
       }
       /* Arming is pointer-only, and a jump continues the run the person's
          pointer started: it stays armed if it was, or if the press was on a tag. */
-      visit(next, { smooth: true, arm: wasArmed || onKey !== undefined })
+      visit(next, { arm: wasArmed || onKey !== undefined })
     },
     [currentStop, currentId, answerOne, listed, visit, paper.epic, placedBy, source, wire, setSaid, anyway, leaveEditing],
   )
@@ -2212,25 +2189,6 @@ export function Workspace({
     },
     [onDraft],
   )
-  /**
-   * What is in sight of the source stays where it is, whatever is redrawn round it: text that landed from the disk
-   * (an accept, an undo, an agent's or another editor's save), a suggestion drawn or taken down, the window resized.
-   * An editor's own guess at what is above is out by as much as it has not measured yet, and the column's regions
-   * above are estimates: the row at the top is held where it stands until the layout has stopped moving (2.26.2).
-   *
-   * The ONE way the source keeps still, called on every redraw (`onRedraw`), whichever tab is in front. Not under
-   * the person's own typing — the caret is theirs to follow — nor while a place they asked for is being gone to:
-   * that jump keeps its own place in sight (`go`, and the editor's `holdPlace`).
-   */
-  const keepStill = useCallback(() => {
-    if (Date.now() - wentAt.current < 3500 || Date.now() - typedAt.current < 1000) return
-    for (const one of controls.current.values()) one.hold()
-  }, [])
-  /* A window resized rewraps every row: the one at the top stays the one at the top. */
-  useEffect(() => {
-    window.addEventListener('resize', keepStill)
-    return () => window.removeEventListener('resize', keepStill)
-  }, [keepStill])
   /* What the header's items, the footer's and the keys act on: the list's row while the list is in front, unless the person is in the source beside it. */
   const inTheList = () => tabRef.current === 'changes' && !(editorBox.current?.contains(document.activeElement) ?? false)
   const answerHere = (decision: 'accept' | 'reject') => {
@@ -2294,11 +2252,11 @@ export function Workspace({
     const key = stopKeyOf(one)
     setNavigated({ key, id })
     setArmed(key)
-    /* The change the person pressed is the one the PDF shows, and is turned to. */
+    /* The change the person pressed is the one the PDF marks. Nothing is scrolled or turned, in either pane. */
     const stop = stopsNow.current.find((s) => s.key === key)
     if (stop) {
       walkedUntil.current = Date.now() + 1500
-      setNoted(notedOf(stop, true, one))
+      setNoted(notedOf(stop, one))
     }
   }, [])
   const disarm = useCallback(() => setArmed(null), [])
@@ -2655,7 +2613,6 @@ export function Workspace({
         value={held.text}
         onChange={(text) => {
           /* Typing, Backspace, Delete: the keys are the person's again. */
-          typedAt.current = Date.now()
           disarm()
           source.edit(text, name)
         }}
@@ -2682,9 +2639,8 @@ export function Workspace({
         suggestions={inlineBy.get(name) ?? NO_SUGGESTIONS}
         drafts={drafts.current}
         onDraft={onDraft}
-        onRedraw={keepStill}
         onCloseBox={closeBox}
-        onAnswerSuggestion={(key, decision, confirm, reason, asFiled) => void answerCurrent(decision, key, confirm, reason, asFiled)}
+        onAnswerSuggestion={(key, decision, confirm, reason, asFiled) => void answerCurrent(decision, key, confirm, reason, asFiled, undefined, true)}
         onPlace={toPlace}
         onEditSuggestion={editBox}
         onWhy={(id, why) => void wire.review({ action: 'why', id, why })}
@@ -2803,14 +2759,13 @@ export function Workspace({
               <SourceColumn
                 regions={regions}
                 active={file}
-                locate={steady ? located : null}
                 render={(name) => renderRegion(name, true)}
+                /* A press in the source: the file is the one in hand; nothing scrolls, nothing takes the focus. */
                 onLabel={(name) => {
                   wandered()
-                  go({ file: name, bytes: { from: 0, to: 0 }, top: 0, past: 0, focus: true })
+                  source.open(name)
                 }}
                 onLook={(name) => source.open(name)}
-                smooth={smooth}
                 onCount={setMountedCount}
               />
             ) : (
@@ -2935,7 +2890,7 @@ export function Workspace({
                   marks={onPart ? marks : NO_MARKS}
                   reveal={reveal?.part ? reveal : null}
                   onPoint={onPoint}
-                  onOpen={() => setTab('source')}
+                  onOpen={openSource}
                   onPick={onPick}
                   {...(onAddress ? { onAddress } : {})}
                   from={partFrom}
@@ -2953,7 +2908,7 @@ export function Workspace({
                   marks={wholeShown ? marks : NO_MARKS}
                   reveal={reveal && !reveal.part ? reveal : null}
                   onPoint={onPoint}
-                  onOpen={() => setTab('source')}
+                  onOpen={openSource}
                   onPick={onPick}
                   {...(onAddress ? { onAddress } : {})}
                   from={pdfFrom}
@@ -3060,7 +3015,6 @@ interface Noted {
   to: number
   parts?: readonly { from: number; to: number }[]
   proposal?: string
-  reveal?: boolean
 }
 const NO_PIECES: readonly { from: number; to: number }[] = []
 /**
@@ -3068,14 +3022,16 @@ const NO_PIECES: readonly { from: number; to: number }[] = []
  * each its own piece; the editor goes to the first. A member that only takes
  * text out is still a place (`from === to`).
  */
-function notedOf(stop: { file: string; lead: Proposal; members?: readonly Proposal[]; versions?: boolean }, reveal: boolean, at: Proposal = stop.lead): Noted {
+function notedOf(stop: { file: string; lead: Proposal; members?: readonly Proposal[]; versions?: boolean }, at: Proposal = stop.lead): Noted {
   /* Of several versions of one passage, the one shown is the change. */
   const members = (stop.versions || !stop.members ? [stop.lead] : stop.members).filter((m) => m.file === stop.file)
-  /* The place gone to first: it is the one the PDF is turned to. */
+  /* The place gone to first. */
   const parts = [...members].sort((a, b) => Number(b.id === at.id) - Number(a.id === at.id) || a.from - b.from).map((m) => ({ from: m.from, to: m.to }))
   const lead = parts[0] ?? { from: stop.lead.from, to: stop.lead.to }
-  return { file: stop.file, from: lead.from, to: lead.to, ...(parts.length > 1 ? { parts } : {}), proposal: at.id, reveal }
+  return { file: stop.file, from: lead.from, to: lead.to, ...(parts.length > 1 ? { parts } : {}), proposal: at.id }
 }
+/** How long after a press on the PDF its double press is the same gesture: the source is asked for. */
+const OPEN_MS = 1500
 /** How many pieces of one change are looked for on the PDF: a burst of a hundred edits is marked at its first few dozen. */
 const MAX_PIECES = 24
 

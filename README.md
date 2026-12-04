@@ -29,8 +29,9 @@ Between them:
 
 - **A save reaches the disk and the PDF follows.** Typing pauses, the file is
   saved, the paper is compiled, the new PDF replaces the old one in place.
-- **A selection in the source shows where it came out** in the PDF, and
-  **a press on the PDF goes to the line it came from**.
+- **A selection in the source is marked where it came out** in the PDF, and
+  **a press on the PDF selects the line it came from**; neither scrolls the
+  other pane (*Show in PDF* and a double press do).
 - **An engine's complaint is a line to press.** A compile that fails shows the
   error with its file and line, and the last PDF that compiled stays on screen.
 - **A change an agent suggests is drawn in the `.tex`**, where it sits, which a person accepts
@@ -294,7 +295,8 @@ was read on. It does not record glyphs and it has no columns. So:
 
 - **PDF to source** is exact to the source line under the click. A press selects the
   word in the source and marks it on the page pressed; the PDF tab stays in
-  front, and a double press turns to the Source tab. Finer than the line is
+  front, and nothing scrolls in either pane. A double press turns to the Source
+  tab and brings the word into view. Finer than the line is
   done by reading the page (`src/pdf/words.ts`): the word under the press is
   looked for on the line SyncTeX named, and selected.
 - **Dragging over the PDF selects its text**, as in any PDF reader: pdf.js's
@@ -879,12 +881,12 @@ of something, that was already waiting. They stay listed (*N accepted automatica
 *Accepted changes* list in Run); the 40 most recent are kept on the machine
 (old text, new text, why, time) and the last can be cancelled, which restores the
 old words in the file and in the baseline. **Jump to next change** (default
-on): after the person accepts or cancels one (button, Enter / Esc, `⌥↵` /
-`⌥⇧↵`), go to the next unresolved one in reading order, across files, wrapping:
-the caret and the mark move there, and the view only as far as it must — not at
-all when it is in sight, else one short glide (instant under reduced motion)
-that brings it just inside the nearer edge, never by way of the file's top or
-the place just accepted. If the run began with
+on): after the person accepts or cancels one from the header, Enter / Esc, `⌥↵` /
+`⌥⇧↵`, go to the next unresolved one in reading order, across files, wrapping:
+the caret and the mark move there, and the view by one `scrollIntoView`,
+`nearest` — not at all when it is in sight. Accept or Decline pressed on a
+change's own tag in the source is a click in the source, and moves nothing: the
+change is answered where it is and the caret stays. If the run began with
 a pointer press, left armed so Enter / Esc go on through the list. With none
 left, *No more changes* is said briefly on the *Next* item. Under Auto accept it
 has nothing to do and its label says so. Cancelling a change that is in the file
@@ -892,23 +894,27 @@ puts the old text back as one step of the editor's own undo.
 
 ### Nothing moves unasked
 
-(2.26.2.) Neither pane moves unless the person asked to go somewhere. Accepting,
-declining, Undo, a reason, text landing from the disk (an accept, an agent's or
-another editor's save), a suggestion arriving or withdrawn, a compile, switching
-tabs or filters, a resize, the server heard again: each marks what changed and
-says so on the line at the foot, and the source keeps the row at its top where
-it is (`keepStill`: every redraw holds it while the layout settles; not under
-typing). The PDF follows a selection the person made, not one that only moved
-with the text round it. Only a jump the person asked for — Next or the walk
-after an answer, a tag, Go, *Show in the source*, a section, a note pointed at —
-moves a view, and by the least distance (`src/lib/scroll.ts`): nothing when the
-place is in sight, else just inside the nearer edge; smooth for the walk, at
-once under reduced motion. A place in a file that is out of sight is gone to in
-one move, at once: the column is scrolled so its row lands just inside the
-nearer edge, reckoned before anything moves (2.26.3) — never by way of the
-file's first line. Only a file opened with no place in it goes to its top.
-The source on its own (one file) keeps its top row through a redraw the same
-way the column does.
+(2.26.4.) There is no code that steers the view, only these three rules.
+
+- **A click in the source or the PDF scrolls nothing, in either pane.** Not on a
+  changed part, its tag, its Accept or Decline, a file's boundary in the
+  column, a selection made, a press or a drag on the PDF. It places the caret
+  (or opens the change's controls) where it is. A selection in the source is
+  marked on the PDF and the PDF is not turned to it.
+- **A go-to the person pressed elsewhere moves one pane, once.** A row of the
+  list (*Show in the source*), Next and Previous, a place of a group, a section,
+  a file picked, a passage the canvas points at, *Show in PDF*, a link in the
+  PDF, a double press on the PDF. The file is made the active region of the
+  column (drawn, nothing scrolled), and the editor makes ONE `scrollIntoView`
+  of CodeMirror's own, `y: 'nearest'`, which scrolls the column for it; the
+  PDF one native `scrollIntoView({ block: 'nearest' })` on its first mark. No
+  centring, no glide, no hold, no estimate, no second correction. A go-to in
+  the source does not turn the PDF.
+- **A save, a landing, an arrival, a rebuild, Undo: no scroll code at all.**
+  Each is marked and said on the line at the foot. What is drawn or measured
+  above the place being read is left to the browser's own scroll anchoring
+  (CSS `overflow-anchor`) and to the column's own bookkeeping of the regions it
+  has not drawn yet.
 
 ### Whether the paper compiles with it
 

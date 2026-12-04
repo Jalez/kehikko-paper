@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { EditorView } from '@codemirror/view'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { useEffect } from 'react'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -66,7 +65,6 @@ beforeEach(() => {
   forgetAllProposals()
   posted = []
   asked = []
-  kept = 0
   meanwhile = {}
   answers = answerAt
   address(project, EPIC)
@@ -108,16 +106,8 @@ const elsewhere = (id: string, decision: 'accept' | 'reject') => answerAt('POST'
 
 /** Every place the page has asked the editor to go to. */
 let asked: string[] = []
-let kept = 0
 const Spied = (props: EditorProps) => {
   if (props.jump) asked.push(`${props.jump.nonce}`)
-  /* And every time it was asked to keep what is in sight where it is: it has no layout here to be seen doing it. */
-  useEffect(() => {
-    const { control, key } = props.memory ?? {}
-    const own = key === undefined ? undefined : control?.get(key)
-    if (!own || !control || key === undefined) return
-    control.set(key, { ...own, hold: () => { kept += 1; own.hold() } })
-  }, [])
   return <SourceEditor {...props} />
 }
 const Stub = (_: PreviewProps) => <div data-testid="preview" />
@@ -691,54 +681,17 @@ describe('the source is left alone', () => {
     expect(still()).toEqual(was)
   })
 
-  /* 2.26.2: kept still whichever tab is in front — nothing moves the view unasked; still not under typing, or while a place asked for is gone to. */
-  test('what is in sight of it is kept where it is, through an answer and an arrival; not while it is typed in or being shown a place', async () => {
-    const [a, b, c] = many()
-    await open(3)
-    await wait(60)
-    kept = 0
-    click(accept(a!.id))
-    await waitFor(() => expect(view().state.doc.toString()).toContain('a typo in'))
-    expect(kept).toBeGreaterThan(0)
-    await wait(60)
-    kept = 0
-    propose('The frist', 'The first', { agent: 'late' })
-    await hear()
-    await waitFor(() => expect(rows()).toHaveLength(3))
-    await wait(60)
-    expect(kept).toBeGreaterThan(0)
-    /* Typed in. (Going into the editor redraws its tags, and what is in sight is kept through that: it is not typing.) */
-    act(() => view().focus())
-    await wait(30)
-    kept = 0
-    act(() => view().dispatch({ changes: { from: SOURCE.indexOf('\\end{document}') - 1, insert: ' Typed.' } }))
-    await wait(60)
-    expect(kept).toBe(0)
-    /* Being shown a place, and in front. */
-    act(() => view().contentDOM.blur())
-    click($(`[data-change-show="${b!.id}"]`))
-    await waitFor(() => expect(pane()).toBe('source'))
-    await wait(60)
-    kept = 0
-    click($(`.cm-content [data-sugg-tag="${c!.id}"] [data-sugg-answer="accept"]`))
-    await waitFor(() => expect(disk()).toContain('a last'))
-    await wait(60)
-    expect(kept).toBe(0)
-  })
-
   /* 2.26.2: it was held only while the list was in front; with the source in front the view was taken to what arrived instead. */
-  test('and with the source in front too: what arrives is drawn and what is in sight is kept where it is', async () => {
+  test('and with the source in front too: what arrives is drawn, and the source is asked to go nowhere', async () => {
     many()
     await open(3)
     press('pane', 'source')
     await wait(60)
-    kept = 0
     asked = []
     propose('The frist', 'The first', { agent: 'late' })
     await hear()
     await waitFor(() => expect(all('.cm-content [data-sugg-tag]')).toHaveLength(4))
     await wait(60)
-    expect(kept).toBeGreaterThan(0)
     expect([...new Set(asked)]).toEqual([])
   })
 
