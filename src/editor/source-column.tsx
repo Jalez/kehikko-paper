@@ -357,13 +357,17 @@ export function SourceColumn({
     if (node) sizes.current?.observe(node)
   }, [])
 
-  /* An opened file is brought to the top of the column, before it paints; the
-     editor's own jump then puts the line where it goes. */
+  /* An opened file that is out of sight is brought to the top of the column,
+     before it paints; the editor's own jump then puts the line where it goes.
+     One any of which is in sight is not: going to a place in it — the next
+     change, a section — is the editor's to do by the least distance, and
+     taking the column to the file's first line on the way was the paper
+     jumping somewhere else for a moment. */
   useLayoutEffect(() => {
     const el = box.current
     if (!el || !locate) return
     const section = Array.from(el.children).find((child) => (child as HTMLElement).dataset.region === locate.file) as HTMLElement | undefined
-    if (section) {
+    if (section && !inSight(el, section)) {
       el.scrollTop = section.offsetTop
       anchor.current = { file: locate.file, delta: 0 }
     }
@@ -410,4 +414,11 @@ export function SourceColumn({
       })}
     </div>
   )
+}
+
+/** Whether any of a region is within what the column shows. A column with no layout shows nothing, and is not scrolled. */
+export function inSight(column: HTMLElement, region: HTMLElement): boolean {
+  if (column.clientHeight <= 0) return true
+  const top = column.scrollTop
+  return region.offsetTop < top + column.clientHeight && region.offsetTop + region.offsetHeight > top
 }

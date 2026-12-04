@@ -691,7 +691,8 @@ describe('the source is left alone', () => {
     expect(still()).toEqual(was)
   })
 
-  test('what is in sight of it is kept where it is, through an answer and an arrival; not while it is in front, typed in or being shown a place', async () => {
+  /* 2.26.2: kept still whichever tab is in front — nothing moves the view unasked; still not under typing, or while a place asked for is gone to. */
+  test('what is in sight of it is kept where it is, through an answer and an arrival; not while it is typed in or being shown a place', async () => {
     const [a, b, c] = many()
     await open(3)
     await wait(60)
@@ -706,9 +707,10 @@ describe('the source is left alone', () => {
     await waitFor(() => expect(rows()).toHaveLength(3))
     await wait(60)
     expect(kept).toBeGreaterThan(0)
-    /* Typed in. */
-    kept = 0
+    /* Typed in. (Going into the editor redraws its tags, and what is in sight is kept through that: it is not typing.) */
     act(() => view().focus())
+    await wait(30)
+    kept = 0
     act(() => view().dispatch({ changes: { from: SOURCE.indexOf('\\end{document}') - 1, insert: ' Typed.' } }))
     await wait(60)
     expect(kept).toBe(0)
@@ -724,17 +726,20 @@ describe('the source is left alone', () => {
     expect(kept).toBe(0)
   })
 
-  test('nor is it held anywhere once the list is left', async () => {
+  /* 2.26.2: it was held only while the list was in front; with the source in front the view was taken to what arrived instead. */
+  test('and with the source in front too: what arrives is drawn and what is in sight is kept where it is', async () => {
     many()
     await open(3)
     press('pane', 'source')
     await wait(60)
     kept = 0
+    asked = []
     propose('The frist', 'The first', { agent: 'late' })
     await hear()
     await waitFor(() => expect(all('.cm-content [data-sugg-tag]')).toHaveLength(4))
     await wait(60)
-    expect(kept).toBe(0)
+    expect(kept).toBeGreaterThan(0)
+    expect([...new Set(asked)]).toEqual([])
   })
 
   /* 2.26.1: declines piled up over the source until they hid it. Nothing is drawn there any more. */

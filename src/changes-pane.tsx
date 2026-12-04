@@ -25,6 +25,7 @@ import { DECLINED, DeclinedHistory } from './declined.tsx'
 import { DRAWN, diffClass, piecesOf, segmentsOf, unseen, type Piece } from './editor/drawn.ts'
 import { DECLINE_REASON_MAX } from './editor/source-editor.tsx'
 import type { Declined } from './use-paper.ts'
+import { glide } from './lib/scroll.ts'
 
 /**
  * Every change waiting on the paper, in one list (2.26.0, #90): what agents
@@ -191,7 +192,8 @@ export function ChangesPane(props: ChangesPaneProps) {
     if (el) {
       wanted.current = null
       el.focus({ preventScroll: true })
-      el.scrollIntoView?.({ block: 'nearest' })
+      /* By the least distance, and not at all when it is in sight (`leastScroll`'s rule, the browser's own here). */
+      el.scrollIntoView?.({ block: 'nearest', behavior: glide() })
       return
     }
     /* Not drawn yet: it is gone to when it is. */
