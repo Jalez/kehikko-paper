@@ -7,6 +7,7 @@ import { follow, linksOf, placeOf, type PageLink } from './links.ts'
 import { spanOf } from './printed.ts'
 import { wordAt, type Run } from './words.ts'
 import { useFinding } from './finding.ts'
+import { glide, leastScroll } from '../lib/scroll.ts'
 
 /**
  * The compiled PDF, drawn with pdf.js.
@@ -575,11 +576,11 @@ export function PdfView({
     }
     revealed.current = reveal.nonce
     const y = top + first.y * scale
-    /* Only when it is not already comfortably in view: a caret moving down a
-       paragraph should not drag the page with every line. */
-    if (y < node.scrollTop + 24 || y > node.scrollTop + node.clientHeight - 48) {
-      node.scrollTo({ top: Math.max(0, y - node.clientHeight / 3), behavior: 'smooth' })
-    }
+    /* Only when it is not already in view, and then by the least distance (`leastScroll`): a caret moving
+       down a paragraph should not drag the page with every line, and a mark just below the fold is brought
+       just inside it, not to a third of the way down. */
+    const delta = leastScroll(node.scrollTop, node.scrollTop + node.clientHeight, y, y + Math.max(0, first.h ?? 0) * scale, 36)
+    if (delta !== 0) node.scrollTo({ top: Math.max(0, node.scrollTop + delta), behavior: glide() })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.nonce, scale > 0, first === undefined, loaded === url])
 
@@ -747,7 +748,7 @@ export function PdfView({
       /* Under a focus a sheet that is not drawn is nowhere to scroll to. */
       if (!sheet) return
       const top = sheet.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop
-      node.scrollTo({ top: Math.max(0, top + (place.y ?? 0) * scale - 8), behavior: 'smooth' })
+      node.scrollTo({ top: Math.max(0, top + (place.y ?? 0) * scale - 8), behavior: glide() })
     },
     [doc, scale],
   )

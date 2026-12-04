@@ -784,7 +784,8 @@ more leave one place of a group and come in another.
   source: typed in one, shown in the other, and one box at a time.
 - **The source is not moved** (what is in sight of it stays where it is, though tags
   above it come and go): not by opening the list, an answer, what lands because
-  of one, or what arrives while the list is in front. *Show in the source* goes there
+  of one, or what arrives — whichever tab is in front (see *Nothing moves unasked*).
+  *Show in the source* goes there
   (and to that version), and keeps the list where the source is beside it.
 - **Keys**: one row is current and in the tab order with its buttons. `↑` `↓` `Home`
   `End` go between rows; `⌥]` `⌥[`, `⌥↵`, `⌥⇧↵` and `⌥E` are the row's while the list
@@ -879,12 +880,31 @@ of something, that was already waiting. They stay listed (*N accepted automatica
 (old text, new text, why, time) and the last can be cancelled, which restores the
 old words in the file and in the baseline. **Jump to next change** (default
 on): after the person accepts or cancels one (button, Enter / Esc, `⌥↵` /
-`⌥⇧↵`), go to the next unresolved one in reading order, across files, wrapping,
-scrolled in smoothly (instantly under reduced motion) and, if the run began with
+`⌥⇧↵`), go to the next unresolved one in reading order, across files, wrapping:
+the caret and the mark move there, and the view only as far as it must — not at
+all when it is in sight, else one short glide (instant under reduced motion)
+that brings it just inside the nearer edge, never by way of the file's top or
+the place just accepted. If the run began with
 a pointer press, left armed so Enter / Esc go on through the list. With none
 left, *No more changes* is said briefly on the *Next* item. Under Auto accept it
 has nothing to do and its label says so. Cancelling a change that is in the file
 puts the old text back as one step of the editor's own undo.
+
+### Nothing moves unasked
+
+(2.26.2.) Neither pane moves unless the person asked to go somewhere. Accepting,
+declining, Undo, a reason, text landing from the disk (an accept, an agent's or
+another editor's save), a suggestion arriving or withdrawn, a compile, switching
+tabs or filters, a resize, the server heard again: each marks what changed and
+says so on the line at the foot, and the source keeps the row at its top where
+it is (`keepStill`: every redraw holds it while the layout settles; not under
+typing). The PDF follows a selection the person made, not one that only moved
+with the text round it. Only a jump the person asked for — Next or the walk
+after an answer, a tag, Go, *Show in the source*, a section, a note pointed at —
+moves a view, and by the least distance (`src/lib/scroll.ts`): nothing when the
+place is in sight, else just inside the nearer edge; smooth for the walk, at
+once under reduced motion. A file opened by a jump is brought to its top only
+when none of it is in sight.
 
 ### Whether the paper compiles with it
 

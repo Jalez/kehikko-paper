@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentTy
 
 import { rewrapped, surroundings } from '../../latex/changes.ts'
 import { DRAWN, diffClass, piecesOf, segmentsOf, unseen } from './drawn.ts'
+import { glide, leastScroll } from '../lib/scroll.ts'
 
 /**
  * The `.tex` file, in an editor.
@@ -54,7 +55,8 @@ export interface EditorProps {
   /** With `keep`, only scroll there: the caret and selection are the person's and stay where they put them. */
   /** With `top`, that offset is put at the top of the editor instead of the range in its middle: a place being put back. */
   /** And with `past`, the row it is on is put that many pixels above the top, as it was: see `onScrolled`. */
-  jump: { from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean; top?: number; past?: number } | null
+  /** With `smooth`, a move it takes is one short glide (none under reduced motion). However it goes, it is by the least distance: a place in sight is not scrolled to. */
+  jump: { from: number; to: number; nonce: number; select?: boolean; focus?: boolean; keep?: boolean; top?: number; past?: number; smooth?: boolean } | null
   /**
    * The editor was scrolled: the offset now at its top, and how many pixels of
    * the row that offset is on are above the top. Never said by an editor that
@@ -997,13 +999,13 @@ const marksField = StateField.define<DecorationSet>({
  */
 let releaseHold: (() => void) | null = null
 
-function holdPlace(view: EditorView, place: number | (() => number), margin: number | 'center', column: boolean, until = 12_000): () => void {
+function holdPlace(view: EditorView, place: number | (() => number), margin: number | 'nearest', column: boolean, until = 12_000, gliding = false): () => void {
   /* One place is held at a time: going anywhere else (another jump lands) lets go of this one. */
   releaseHold?.()
   const scroller: HTMLElement = (column ? view.dom.closest<HTMLElement>('[data-source-column]') : null) ?? view.scrollDOM
   /* A jump that scrolls smoothly is let finish its glide before it is held:
      correcting it on every frame of the glide would make it a lurch. */
-  const glide = typeof getComputedStyle === 'function' && getComputedStyle(scroller).scrollBehavior === 'smooth' ? 950 : 0
+  const glide = gliding || (typeof getComputedStyle === 'function' && getComputedStyle(scroller).scrollBehavior === 'smooth') ? 950 : 0
   let stopped = false
   const stop = () => {
     if (releaseHold === stop) releaseHold = null
@@ -1013,6 +1015,8 @@ function holdPlace(view: EditorView, place: number | (() => number), margin: num
   for (const name of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) scroller.addEventListener(name, stop, { passive: true })
   releaseHold = stop
   const started = performance.now()
+  /** With 'nearest': where the place came to rest in the scroller, once it was brought into sight. */
+  let pinned: number | null = null
   const step = () => {
     if (stopped || !view.dom.isConnected) return stop()
     if (performance.now() - started >= glide) {
@@ -1020,12 +1024,20 @@ function holdPlace(view: EditorView, place: number | (() => number), margin: num
       const row = view.coordsAtPos(offset, 1)
       const box = scroller.getBoundingClientRect()
       if (row && box.height > 0) {
-        const want = margin === 'center' ? box.height / 2 - (row.bottom - row.top) / 2 : margin
-        const delta = row.top - (box.top + want)
-        if (Math.abs(delta) > 1) scroller.scrollBy({ top: delta, behavior: 'instant' })
+        /* A place gone to is brought into sight by the least it takes (`leastScroll`), never pulled to the
+           middle; and from then on held where that left it, so what is measured or redrawn above it does not
+           push it about. */
+        if (margin === 'nearest' && pinned === null) {
+          const delta = leastScroll(box.top + (column ? EMBED_TOP : 0), box.bottom, row.top, row.bottom, IN_SIGHT_PX)
+          if (Math.abs(delta) > 1) scroller.scrollBy({ top: delta, behavior: 'instant' })
+          pinned = row.top - delta - box.top
+        } else {
+          const delta = row.top - (box.top + (margin === 'nearest' ? pinned! : margin))
+          if (Math.abs(delta) > 1) scroller.scrollBy({ top: delta, behavior: 'instant' })
+        }
       } else if (!row) {
-        /* Not drawn — the layout moved it out of what the editor renders: asked for again. */
-        view.dispatch({ effects: EditorView.scrollIntoView(offset, { y: 'center' }) })
+        /* Not drawn — the layout moved it out of what the editor renders: asked for again, by the least distance. */
+        view.dispatch({ effects: EditorView.scrollIntoView(offset, { y: 'nearest', yMargin: IN_SIGHT_PX }) })
       }
     }
     /* Held for as long as the layout may still be moving — a long chapter measures itself as it is looked at — and let go the moment the person does anything. */
@@ -1034,6 +1046,30 @@ function holdPlace(view: EditorView, place: number | (() => number), margin: num
   }
   requestAnimationFrame(step)
   return stop
+}
+
+/** How far inside an edge of the editor a place has to be to count as in sight. */
+const IN_SIGHT_PX = 24
+
+/**
+ * Bring an offset into sight for a jump the person asked for, by the least
+ * distance (`leastScroll`): nothing when it is in sight already, else one move
+ * that puts it just inside the nearer edge — a short glide when `smooth`,
+ * unless the person asked for reduced motion. Never centred, never by way of
+ * anywhere else. An editor that is not laid out is not scrolled.
+ */
+function bringIntoSight(view: EditorView, from: number, end: number, column: boolean, smooth: boolean): void {
+  const scroller: HTMLElement = (column ? view.dom.closest<HTMLElement>('[data-source-column]') : null) ?? view.scrollDOM
+  const box = scroller.getBoundingClientRect()
+  if (box.height <= 0) return
+  const first = view.coordsAtPos(from, 1)
+  if (!first) {
+    view.dispatch({ effects: EditorView.scrollIntoView(EditorSelection.range(from, end), { y: 'nearest', yMargin: IN_SIGHT_PX }) })
+    return
+  }
+  const last = end > from ? view.coordsAtPos(end, -1) : null
+  const delta = leastScroll(box.top + (column ? EMBED_TOP : 0), box.bottom, first.top, Math.max(first.bottom, last?.bottom ?? first.bottom), IN_SIGHT_PX)
+  if (delta !== 0) scroller.scrollBy({ top: delta, behavior: smooth ? glide() : 'instant' })
 }
 
 /** How long a row is kept where it is after something was drawn round it: an editor measures what it drew a frame or two later. */
@@ -1167,20 +1203,23 @@ export function SourceEditor({ value, onChange, onSelect, onSave, jump, onScroll
     const end = Math.min(Math.max(to.to, from), length)
     view.dispatch({
       ...(to.keep ? {} : { selection: to.select ? { anchor: from, head: end } : { anchor: from } }),
-      effects:
-        to.top === undefined
-          ? EditorView.scrollIntoView(from, { y: 'center' })
-          : /* The row that STARTS at the offset (`assoc` 1): at a soft wrap the same offset is also the end of
-               the row above. A negative margin is that many pixels of the row above the top. */
-            EditorView.scrollIntoView(EditorSelection.cursor(Math.min(to.top, length), 1), { y: 'start', yMargin: (embedded ? EMBED_TOP : 0) - Math.max(0, to.past ?? 0) }),
+      /* The row that STARTS at the offset (`assoc` 1): at a soft wrap the same offset is also the end of
+         the row above. A negative margin is that many pixels of the row above the top. */
+      ...(to.top === undefined ? {} : { effects: EditorView.scrollIntoView(EditorSelection.cursor(Math.min(to.top, length), 1), { y: 'start', yMargin: (embedded ? EMBED_TOP : 0) - Math.max(0, to.past ?? 0) }) }),
+      /* The caret put on it is no reason for the editor to scroll by its own rule: how far it moves is `bringIntoSight`'s. */
+      scrollIntoView: false,
     })
+    /* CodeMirror's own focus does not scroll. */
     if (to.focus) view.focus()
     if (to.top !== undefined) holdPlace(view, Math.min(to.top, length), (embedded ? EMBED_TOP : 0) - Math.max(0, to.past ?? 0), embedded === true)
-    /* A place gone to — a change, a section, a passage — is held in the middle
-       while the column round it is still being measured: in the continuous
-       column the regions above are estimates, and one scroll landed a change
-       in chapter 3 a chapter further down once they had been measured. */
-    else if (embedded) holdPlace(view, from, 'center', true, 3000)
+    else {
+      bringIntoSight(view, from, end, embedded === true, to.smooth === true)
+      /* A place gone to — a change, a section, a passage — is kept in sight
+         while the column round it is still being measured: in the continuous
+         column the regions above are estimates, and one scroll landed a change
+         in chapter 3 a chapter further down once they had been measured. */
+      if (embedded) holdPlace(view, from, 'nearest', true, 3000, to.smooth === true)
+    }
   }
   useEffect(() => {
     land(ref.current?.view)

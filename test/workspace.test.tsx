@@ -795,15 +795,17 @@ describe('a change that arrives', () => {
     expect(source().getAttribute('data-jump')).toBe('')
   })
 
-  test('one that arrives is marked and gone to, the tab is left alone, and the Source tab counts it', async () => {
+  /* 2.26.2: nothing moves the view unless the person asked to go somewhere. It used to be gone to. */
+  test('one that arrives is marked and NOT gone to, the tab is left alone, and the Source tab counts it', async () => {
     built = 'kept'
     await open()
     press('pane', 'pdf')
     proposals = [suggestion()]
     wake()
     await waitFor(() => expect(source().getAttribute('data-mark')).toBe(`${at}-${at + 4}`))
-    /* The mark is made first and the jump follows in a later render: wait for it, never read it the moment the mark shows. */
-    await waitFor(() => expect(source().getAttribute('data-jump')).toBe(`${at}-${at + 4}`))
+    /* The mark is made first and a jump would follow in a later render: give it the time. */
+    await new Promise((done) => setTimeout(done, 60))
+    expect(source().getAttribute('data-jump')).toBe('')
     expect(pane()).toBe('pdf')
     expect(options('pane')[0]!.label).toBe('Source · 1 suggested')
     expect(await screen.findByText(/A change was suggested in main\.tex/)).toBeDefined()
@@ -871,15 +873,37 @@ describe('a change that arrives', () => {
     await waitFor(() => expect(orange()).toBe(true))
     await new Promise((done) => setTimeout(done, 40))
     expect(lastPreview!.reveal?.nonce).toBe(was)
-    /* The editor is still taken there: it is behind the PDF, and nobody is typing in it. */
-    await waitFor(() => expect(source().getAttribute('data-jump')).toBe(`${at}-${at + 4}`))
+    /* Nor is the editor behind it taken there (2.26.2). */
+    expect(source().getAttribute('data-jump')).toBe('')
     /* Its file name selects it in the source — the real editor reports that
        selection, as here — and a selection is followed on the PDF. */
     act(() => lastEditor!.onSelect({ from: at, to: at + 4 }))
     await waitFor(() => expect(lastPreview!.reveal?.nonce).not.toBe(was))
   })
 
-  test('a change that lands by itself does not scroll the PDF; one that lands after Accept was pressed does', async () => {
+  /* 2.26.2: a selection is followed on the PDF when the person makes it, not again each time a build lands. */
+  test('a compile that lands does not turn the PDF back to a selection the person made earlier', async () => {
+    built = 'kept'
+    await open()
+    await shownPdf()
+    act(() => lastEditor!.onSelect({ from: at, to: at + 4 }))
+    await waitFor(() => expect(lastPreview!.reveal?.nonce).toBeDefined())
+    await new Promise((done) => setTimeout(done, 40))
+    const was = lastPreview!.reveal?.nonce
+    const before = posted('/api/compile').length
+    press('compile')
+    await waitFor(() => expect(posted('/api/compile').length).toBeGreaterThan(before))
+    await waitFor(() => expect(screen.getByTestId('preview').getAttribute('data-url')).toContain('build=build-'))
+    await new Promise((done) => setTimeout(done, 60))
+    expect(lastPreview!.reveal?.nonce).toBe(was)
+    /* A selection the person moves is still followed. */
+    const elsewhere = MAIN.indexOf('Fin')
+    act(() => lastEditor!.onSelect({ from: elsewhere, to: elsewhere + 3 }))
+    await waitFor(() => expect(lastPreview!.reveal?.nonce).not.toBe(was))
+  })
+
+  /* 2.26.2: the one Accept wrote is not turned to either — the person asked to accept, not to go there. */
+  test('a change that lands by itself does not scroll the PDF; nor does one that lands after Accept was pressed', async () => {
     built = 'kept'
     proposals = [suggestion()]
     await open()
@@ -900,8 +924,10 @@ describe('a change that arrives', () => {
     await waitFor(() => expect(posted('/api/proposal')).toHaveLength(1))
     disk['main.tex'] = disk['main.tex']!.replace('tpyo', 'typo')
     wake()
-    await waitFor(() => expect(lastPreview!.reveal?.nonce).not.toBe(walked))
+    await waitFor(() => expect((source() as HTMLTextAreaElement).value).toContain('typo'))
     await waitFor(() => expect(orange()).toBe(true))
+    await new Promise((done) => setTimeout(done, 60))
+    expect(lastPreview!.reveal?.nonce).toBe(walked)
   })
 })
 
