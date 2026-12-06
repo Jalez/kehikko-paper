@@ -1091,7 +1091,10 @@ directly, which Paper then shows for review.
   change — a suggestion or one made on disk — waits on such a file, the source
   column lays it out after `main.tex`'s files, picked part or not, so the
   change is marked where it sits (2.26.6); otherwise it is laid out only while
-  it is in hand.
+  it is in hand. The same holds for a file a chapter pulls in with `\input`
+  (a generated table, a list of quotes): the chapter's text holds only the
+  `\input` line, so while a change waits on that file it is laid out as a
+  region of its own right after the chapter (2.26.7).
 - **Revise or withdraw.** The token is the proof that the same agent is
   asking. `revise_edit { project, id, token, replace?, why? }` changes the
   replacement and/or the reason of a still pending suggestion, keeping its id
