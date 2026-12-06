@@ -1580,9 +1580,13 @@ export function Workspace({
       (one) => (base.has(one) && (paper.files.includes(one) || one === file || waitedOn.has(one))) || dirtyFiles.includes(one),
     )
     const inList = new Set(wanted)
+    /* A file a chapter pulls in with `\input` stays inside that chapter's text — but the chapter's text holds only
+       the `\input` line, not the file's words. So one a change waits on is laid out as a region of its own, after
+       the chapter (2.26.7): a generated table or a list of quotes regenerated on disk was otherwise counted by the
+       walk, the Inbox and Accept all, and in sight only for the moment Next suggestion had it in hand. */
     return wanted.filter((one) => {
       const by = pulls[one]?.by
-      return by === undefined || by === MAIN_FILE || !inList.has(by) || one === file || dirtyFiles.includes(one)
+      return by === undefined || by === MAIN_FILE || !inList.has(by) || one === file || dirtyFiles.includes(one) || waitedOn.has(one)
     })
   })()
   const columnKey = columnFiles.join('\n')
