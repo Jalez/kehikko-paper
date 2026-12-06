@@ -1083,7 +1083,11 @@ directly, which Paper then shows for review.
   are in `Paper.others` and `hashes`, the editor opens them, the walk and the
   Go menu list them after `main.tex`'s files, review compares them, and
   `read_source` reads them. A file no root names, or a path outside the folder
-  (a symbolic link is not followed), is refused.
+  (a symbolic link is not followed), is refused. No part can hold one of
+  these files, so a change waiting on one is listed and walked whatever parts
+  are picked (2.26.5), and its row in the Changes list names the build it is of
+  (`Paper.builds`, e.g. `main_tuni.tex`) and says the PDF shown does not print
+  it; the count on the page stays the count `list_proposals` gives.
 - **Revise or withdraw.** The token is the proof that the same agent is
   asking. `revise_edit { project, id, token, replace?, why? }` changes the
   replacement and/or the reason of a still pending suggestion, keeping its id

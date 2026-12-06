@@ -94,6 +94,12 @@ export interface ChangesPaneProps {
   busy: boolean
   texts: ReadonlyMap<string, Text>
   sectionOf(file: string, byte: number): string | null
+  /**
+   * The files of another build of the paper (#71) and the root each is of: `abstract_en.tex` →
+   * `main_tuni.tex`. A change to one is listed like any other, and its row says that the file is not
+   * in the PDF on show, which is `main.tex`'s.
+   */
+  builds?: Readonly<Record<string, string>>
   drafts: Map<string, string>
   /** Another number for each word typed into one of them. */
   drafted: number
@@ -399,6 +405,7 @@ export function ChangesPane(props: ChangesPaneProps) {
           all={props.proposals}
           texts={props.texts}
           sectionOf={props.sectionOf}
+          builds={props.builds ?? NO_BUILDS}
           drafts={props.drafts}
           mine={props.mine}
           anyway={props.anyway}
@@ -413,7 +420,7 @@ export function ChangesPane(props: ChangesPaneProps) {
         />
       )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cards, room, props.proposals, props.texts, props.sectionOf, props.drafts, props.drafted, props.mine, props.anyway, inTab, at, editing, declining, reasoned, deleting, props.canShow],
+    [cards, room, props.proposals, props.texts, props.sectionOf, props.builds, props.drafts, props.drafted, props.mine, props.anyway, inTab, at, editing, declining, reasoned, deleting, props.canShow],
   )
 
   const shown = FILTERS.filter((one) => counts.by[one] > 0)
@@ -502,6 +509,7 @@ interface Shared {
   all: readonly Proposal[]
   texts: ReadonlyMap<string, Text>
   sectionOf(file: string, byte: number): string | null
+  builds: Readonly<Record<string, string>>
   drafts: Map<string, string>
   mine: ReadonlySet<string>
   anyway: string | null
@@ -590,13 +598,15 @@ function ChangeView({ change, nth, versions, ...shared }: Shared & { change: Cha
         const { p } = row
         const text = shared.texts.get(p.file)
         const section = text && row.line !== null ? shared.sectionOf(p.file, p.from) : null
-        const rest = [nth, versions, places, i, moved.get(i), accept, decline, held, section, shared.canShow(p), lead.why]
+        const build = shared.builds[p.file] ?? null
+        const rest = [nth, versions, places, i, moved.get(i), accept, decline, held, section, shared.canShow(p), lead.why, build]
         return (
           <RowView
             key={p.id}
             sig={sigOf(row, rest)}
             row={row}
             section={section}
+            build={build}
             place={places > 1 ? { n: i + 1, of: places } : null}
             whyOnce={places > 1 && p.why === lead.why}
             moved={moved.get(i) ?? null}
@@ -622,6 +632,14 @@ function ChangeView({ change, nth, versions, ...shared }: Shared & { change: Cha
 }
 
 const NOT_MOVED: ReturnType<typeof movedIn> = new Map()
+const NO_BUILDS: Readonly<Record<string, string>> = {}
+
+/** What a row says of a file of another build (#71): which build, and that the PDF on show does not print it. */
+export function buildSaid(file: string, root: string): string {
+  return file === root
+    ? `${file} is another build of this paper; the PDF shown is main.tex's and does not print it.`
+    : `Of another build: ${root} uses ${file}, main.tex does not, so it is not in the PDF shown.`
+}
 
 /** A few words of what it is about, for the names of its buttons. */
 const aboutOf = (p: Proposal) => (p.why.trim().split(/\s+/).slice(0, 6).join(' ') || `change in ${p.file}`).slice(0, 80)
@@ -676,6 +694,8 @@ interface RowProps {
   sig: string
   row: Row
   section: string | null
+  /** The root of the other build the file is of (`main_tuni.tex`), or null for a file of `main.tex`'s. */
+  build: string | null
   place: { n: number; of: number } | null
   /** The reason is the whole change's, and said over it. */
   whyOnce: boolean
@@ -729,6 +749,11 @@ const RowView = memo(function RowView(props: RowProps) {
         {kind === 'disk' ? <span> · changed on disk{timeOf(p.at)}</span> : kind === 'new' ? <span> · new file</span> : kind === 'deleted' ? <span> · deleted file</span> : null}
         {moved ? <span data-change-moved={props.moved}> · {moved}</span> : null}
       </p>
+      {props.build !== null && (
+        <p className="text-muted-foreground" data-change-build={props.build}>
+          {buildSaid(p.file, props.build)}
+        </p>
+      )}
       {stale && (
         <p className="text-(--gone)" data-change-stale>
           {stale}

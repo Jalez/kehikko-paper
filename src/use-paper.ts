@@ -576,13 +576,16 @@ export function usePaper(framed: boolean) {
     }
   }, [askAgain])
 
-  /** @param anyway the person was told that the paper would not compile with them, or that it compiles with all of them together */
-  const acceptAll = useCallback(async (anyway = false): Promise<void> => {
+  /**
+   * @param anyway the person was told that the paper would not compile with them, or that it compiles with all of them together
+   * @param only the suggestions the button counted, by id: what is walked under a part pick, so "Accept all 3" takes those 3
+   */
+  const acceptAll = useCallback(async (anyway = false, only?: readonly string[]): Promise<void> => {
     /* By id, from the list as it stood when the button was pressed: accepting
        one can drop another, and a suggestion that arrives mid-way was not what
        the person said yes to. */
     const list = waiting.current
-    const asked = list.filter((p) => !p.held && p.kind !== 'deleted').map((p) => p.id)
+    const asked = list.filter((p) => !p.held && p.kind !== 'deleted' && (only === undefined || only.includes(p.id))).map((p) => p.id)
     let left: Proposal[] = list
     let changed = 0
     let breaks = 0

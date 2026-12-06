@@ -59,6 +59,8 @@ let calls: Call[]
 let built: string | null
 let waiting: Record<string, unknown>[] = []
 let autoOnHere = false
+/** The files of another build the paper reports (#71), and the root each is of; none unless a test says. */
+let otherBuild: { others: string[]; builds: Record<string, string> } | null = null
 let lastPreview: PreviewProps | null
 /** Everything the page posted to its host, in order. */
 interface Asked {
@@ -80,6 +82,7 @@ const paperNow = () => ({
   files: FILES,
   hashes: hashes(),
   figures: [],
+  ...(otherBuild ?? {}),
 })
 const buildNow = () => ({
   engine: 'tectonic',
@@ -225,6 +228,7 @@ beforeEach(() => {
   asks = []
   waiting = []
   autoOnHere = false
+  otherBuild = null
   built = null
   lastPreview = null
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -996,6 +1000,38 @@ describe('the list of every change', () => {
     expect(saysOutside()).toBe(false)
     canvas.context(PARTS())
     await waitFor(() => expect(rows()).toHaveLength(3))
+  })
+
+  test('a change to a file of another build is listed and walked whatever is picked, and its row says which build', async () => {
+    /* The abstracts a submission's main_tuni.tex loads: no part holds them, and main.tex does not print them. */
+    otherBuild = { others: ['abstract_en.tex', 'main_tuni.tex'], builds: { 'abstract_en.tex': 'main_tuni.tex', 'main_tuni.tex': 'main_tuni.tex' } }
+    disk['abstract_en.tex'] = 'The abstract.\n'
+    disk['main_tuni.tex'] = '\\documentclass{tuni}\n\\abstract{abstract_en}\n'
+    const change = (id: string, file: string) => ({ id, file, from: 1, to: 3, text: 'old', was_text: 'new', was: 'h', why: '', by: 'changed on disk', at: 1, kind: 'disk' })
+    waiting = [change('d-1', 'main.tex'), change('d-3', 'chapters/design.tex'), change('a-1', 'abstract_en.tex'), change('a-2', 'abstract_en.tex')]
+    const canvas = await framed(PARTS())
+    canvas.post({ type: MESSAGE.PRESS, protocol: PROTOCOL, id: 'press-list', item: 'pane', value: 'changes' })
+    const rows = () => [...document.querySelectorAll('[data-change-row]')].map((el) => el.getAttribute('data-change-row'))
+    /* The header as the host is told it. */
+    const headed = (id: string) => (asks as { type?: string; items?: { id: string; label?: string }[] }[]).filter((one) => one.type === MESSAGE.HEADER).at(-1)?.items?.find((one) => one.id === id)
+    const walk = () => headed('sg-next')?.label ?? ''
+    await waitFor(() => expect(rows()).toEqual(['d-1', 'd-3', 'a-1', 'a-2']))
+    const build = (id: string) => document.querySelector(`[data-change-row="${id}"] [data-change-build]`)
+    expect(build('a-1')?.getAttribute('data-change-build')).toBe('main_tuni.tex')
+    expect(build('a-1')?.textContent).toContain('not in the PDF shown')
+    expect(build('d-3')).toBeNull()
+
+    canvas.context(PARTS('the-design'))
+    await waitFor(() => expect(rows()).toEqual(['d-3', 'a-1', 'a-2']))
+    expect(document.querySelector('[data-changes-count]')!.textContent).toBe('3 changes')
+    await waitFor(() => expect(walk()).toContain('3 waiting'))
+
+    /* A part with no change of its own: the other build's are still there, not "none waiting". */
+    canvas.context(PARTS('the-method'))
+    await waitFor(() => expect(rows()).toEqual(['a-1', 'a-2']))
+    expect(document.querySelector('[data-changes-count]')!.textContent).toBe('2 changes')
+    await waitFor(() => expect(walk()).toContain('2 waiting'))
+    expect(headed('sg-all')?.label).toContain('Accept all 2')
   })
 })
 

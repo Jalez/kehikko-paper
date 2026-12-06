@@ -790,6 +790,13 @@ export interface Paper {
    * everything else: opened, suggested about, written and reviewed like one. In `hashes` too.
    */
   others: string[]
+  /**
+   * Which build each of `others` is of: the root that reaches it (`main_tuni.tex` for its
+   * abstracts, and for itself). What the page says beside a change to one, so that a suggestion on a
+   * file the PDF on show does not print is told apart, and not taken for one that went missing.
+   * Optional: a paper read by an older server, or built in a test, says nothing of it.
+   */
+  builds?: Record<string, string>
 }
 
 
@@ -929,6 +936,8 @@ interface Walked {
   narrowsItself: boolean
   /** The files of the paper's other builds (`othersOf`), in name order. Hashed in `hashes` too. */
   others: string[]
+  /** The root of another build each of those is reached from. See `Paper.builds`. */
+  builds: Record<string, string>
 }
 
 /** How many `.tex` files of a paper's folder are looked at for other builds, and how deep. */
@@ -954,7 +963,7 @@ const MAX_SCAN_DEPTH = 4
  * They are not folded into the reading view, which stays `main.tex`'s document; they are files the
  * editor can open, a suggestion can be filed on and accepted into, and review compares.
  */
-function othersOf(root: string, taken: ReadonlySet<string>, hashes: Record<string, string>): string[] {
+function othersOf(root: string, taken: ReadonlySet<string>, hashes: Record<string, string>, builds: Record<string, string> = {}): string[] {
   const texs: string[] = []
   const scan = (dir: string, relative: string, depth: number): void => {
     if (depth > MAX_SCAN_DEPTH || texs.length >= MAX_SCANNED_TEX) return
@@ -1015,17 +1024,18 @@ function othersOf(root: string, taken: ReadonlySet<string>, hashes: Record<strin
   }
 
   const others = new Set<string>()
-  const follow = (file: string, depth: number): void => {
+  const follow = (file: string, depth: number, by: string): void => {
     const source = readOne(file)
     if (source === null) return
     others.add(file)
+    builds[file] = by
     if (depth >= MAX_INCLUDE_DEPTH) return
-    for (const next of named(source)) if (!taken.has(next) && !others.has(next)) follow(next, depth + 1)
+    for (const next of named(source)) if (!taken.has(next) && !others.has(next)) follow(next, depth + 1, by)
   }
   for (const file of texs) {
     if (taken.has(file) || others.has(file)) continue
     const source = readOne(file)
-    if (source !== null && /^[^%\n]*\\documentclass\b/m.test(source)) follow(file, 0)
+    if (source !== null && /^[^%\n]*\\documentclass\b/m.test(source)) follow(file, 0, file)
   }
   /* Read and not kept: a root's hash is only for the files that are the paper. */
   for (const file of read.keys()) if (!others.has(file)) delete hashes[file]
@@ -1179,9 +1189,10 @@ function walk(root: string): Walked | null {
     }
   }
   fold(parsed.blocks, MAIN, 0)
-  const others = othersOf(root, seen, hashes)
+  const builds: Record<string, string> = {}
+  const others = othersOf(root, seen, hashes, builds)
 
-  return { source, bytes: size, blocks, files, hashes, pulls, narrowsItself, others }
+  return { source, bytes: size, blocks, files, hashes, pulls, narrowsItself, others, builds }
 }
 
 /**
@@ -1205,7 +1216,7 @@ export function readPaper(epic: string, project: string | null): Paper | null {
   if (!root) return null
   const walked = walk(root)
   if (!walked) return null
-  const { source, blocks, files, hashes, pulls, narrowsItself, others } = walked
+  const { source, blocks, files, hashes, pulls, narrowsItself, others, builds } = walked
 
   /*
    * Every `\ref` and every `\cite` in the paper, rewritten from its placeholder
@@ -1274,6 +1285,7 @@ export function readPaper(epic: string, project: string | null): Paper | null {
     pulls,
     narrowsItself,
     others,
+    builds,
   }
 }
 
