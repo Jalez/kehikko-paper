@@ -1087,7 +1087,11 @@ directly, which Paper then shows for review.
   these files, so a change waiting on one is listed and walked whatever parts
   are picked (2.26.5), and its row in the Changes list names the build it is of
   (`Paper.builds`, e.g. `main_tuni.tex`) and says the PDF shown does not print
-  it; the count on the page stays the count `list_proposals` gives.
+  it; the count on the page stays the count `list_proposals` gives. While a
+  change — a suggestion or one made on disk — waits on such a file, the source
+  column lays it out after `main.tex`'s files, picked part or not, so the
+  change is marked where it sits (2.26.6); otherwise it is laid out only while
+  it is in hand.
 - **Revise or withdraw.** The token is the proof that the same agent is
   asking. `revise_edit { project, id, token, replace?, why? }` changes the
   replacement and/or the reason of a still pending suggestion, keeping its id
