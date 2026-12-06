@@ -1605,7 +1605,16 @@ export function Workspace({
   const walkable = useMemo(() => proposals.filter((p) => p.held !== 'gone' && p.kind !== 'deleted'), [proposals])
   const outOfDate = useMemo(() => proposals.filter((p) => p.held === 'gone'), [proposals])
   const deletedFiles = useMemo(() => proposals.filter((p) => p.kind === 'deleted'), [proposals])
-  const rawStops = useMemo(() => stopsOf(walkable, listed), [walkable, listed])
+  /* What suggestions are walked and listed about: the files listed, and under a pick also any file of another
+     build (#71) that a suggestion waits on. No part can hold one — it is not `main.tex`'s document — so the
+     narrowing rule would hide it for good, and a suggestion list_proposals and Accept all count as waiting would
+     be nowhere on the page. It is listed after the files shown, its row saying which build it is of. */
+  const reviewed = useMemo(() => {
+    if (!focus) return listed
+    const extra = (paper.others ?? []).filter((one) => !listed.includes(one) && proposals.some((p) => p.file === one))
+    return extra.length ? [...listed, ...extra] : listed
+  }, [focus, listed, paper.others, proposals])
+  const rawStops = useMemo(() => stopsOf(walkable, reviewed), [walkable, reviewed])
   /* Which version of a passage is the one shown, for stops that are versions of one passage: the others are not drawn, and answering is of the one shown. */
   const [shownVersion, setShownVersion] = useState<ReadonlyMap<string, number>>(() => new Map())
   const stops = useMemo(
@@ -1966,7 +1975,7 @@ export function Workspace({
         else setEditing(null)
       }
       if (row) return
-      const remain = stopsOf(left.filter((p) => p.held !== 'gone' && p.kind !== 'deleted'), listed)
+      const remain = stopsOf(left.filter((p) => p.held !== 'gone' && p.kind !== 'deleted'), reviewed)
       if (!remain.length) {
         setNavigated(null)
         setArmed(null)
@@ -2001,7 +2010,7 @@ export function Workspace({
          pointer started: it stays armed if it was, or if the press was on a tag. */
       visit(next, { arm: wasArmed || onKey !== undefined })
     },
-    [currentStop, currentId, answerOne, listed, visit, paper.epic, placedBy, source, wire, setSaid, anyway, leaveEditing],
+    [currentStop, currentId, answerOne, reviewed, visit, paper.epic, placedBy, source, wire, setSaid, anyway, leaveEditing],
   )
   const walk = useCallback(
     (by: 1 | -1) => {
@@ -2096,8 +2105,8 @@ export function Workspace({
   /* ---- The list of changes ---------------------------------------------- */
 
   /* Every change there is, in the files shown (the narrowing rule); with nothing picked, in whatever file. */
-  const inList = useMemo(() => (focus ? proposals.filter((p) => listed.includes(p.file)) : proposals), [focus, listed, proposals])
-  const cards = useMemo(() => cardsOf(inList, listed), [inList, listed])
+  const inList = useMemo(() => (focus ? proposals.filter((p) => reviewed.includes(p.file)) : proposals), [focus, reviewed, proposals])
+  const cards = useMemo(() => cardsOf(inList, reviewed), [inList, reviewed])
   const [filter, setFilter] = useState<Filter | typeof DECLINED | null>(null)
   const listMemory = useRef(newMemory())
   const pane = useRef<PaneControl | null>(null)
@@ -2568,7 +2577,7 @@ export function Workspace({
       if (allBreaks !== null && Date.now() - allSince.current.at < JUST_CHANGED_MS) return 'The paper would not compile with them: that was found out just now. Press it again to accept them anyway.'
       accepted.current = true
       /* Said on the item, which the host arms before it runs; or known to compile together, whatever one of them does alone. */
-      void acceptAll(allBreaks !== null || together?.state === 'ok' || together?.state === 'fixes')
+      void acceptAll(allBreaks !== null || together?.state === 'ok' || together?.state === 'fixes', stops.flatMap((one) => one.ids))
     } else if (item === 'sg-edit') {
       return editHere() ?? undefined
     } else if (item === 'parts-each') {
@@ -2789,6 +2798,7 @@ export function Workspace({
             busy={busy}
             texts={texts}
             sectionOf={sectionOf}
+            {...(paper.builds ? { builds: paper.builds } : {})}
             drafts={drafts.current}
             drafted={drafted}
             mine={ownWords}

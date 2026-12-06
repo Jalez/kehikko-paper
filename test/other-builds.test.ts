@@ -71,6 +71,8 @@ describe('the files of another build', () => {
     const read = readPaper('thesis', project)!
     expect(read.files).toEqual(['main.tex', 'chapters/one.tex'])
     expect(read.others).toEqual(['abstract_en.tex', 'abstract_fi.tex', 'front/keywords.tex', 'main_tuni.tex'])
+    /* Which build each is of: what the page says beside a change to one. */
+    expect(read.builds).toEqual({ 'abstract_en.tex': 'main_tuni.tex', 'abstract_fi.tex': 'main_tuni.tex', 'front/keywords.tex': 'main_tuni.tex', 'main_tuni.tex': 'main_tuni.tex' })
     expect(Object.keys(hashesOf('thesis', project)!).sort()).toEqual(
       ['abstract_en.tex', 'abstract_fi.tex', 'chapters/one.tex', 'front/keywords.tex', 'main.tex', 'main_tuni.tex'],
     )
