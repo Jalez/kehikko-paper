@@ -1535,6 +1535,17 @@ export function Workspace({
      the picked parts' own, and the one in hand. */
   /* `main.tex`'s files and then its other builds' (#71): a submission's `main_tuni.tex` and its abstracts. */
   const listed = useMemo(() => (focus ? focus.shown : filesOf(paper)), [focus, paper])
+  /* The files a change that can be drawn is waiting on: a suggestion, or a change found in the file itself. */
+  const waitedOn = useMemo(() => new Set(proposals.filter((p) => p.held !== 'gone' && p.kind !== 'deleted').map((p) => p.file)), [proposals])
+  /* What suggestions are walked and listed about: the files listed, and under a pick also any file of another
+     build (#71) that a suggestion waits on. No part can hold one — it is not `main.tex`'s document — so the
+     narrowing rule would hide it for good, and a suggestion list_proposals and Accept all count as waiting would
+     be nowhere on the page. It is listed after the files shown, its row saying which build it is of. */
+  const reviewed = useMemo(() => {
+    if (!focus) return listed
+    const extra = (paper.others ?? []).filter((one) => !listed.includes(one) && proposals.some((p) => p.file === one))
+    return extra.length ? [...listed, ...extra] : listed
+  }, [focus, listed, paper.others, proposals])
   /* The files to switch among: the picked parts' chapters, and nothing when
      nothing is picked. One file is not a switch. See `tabsOf`. */
   const tabs = useMemo(
@@ -1559,10 +1570,14 @@ export function Workspace({
   for (const [name, held] of source.docs) if (held.text !== held.saved || source.conflict?.file === name) dirtyFiles.push(name)
   const columnFiles = (() => {
     const pulls = paper.pulls ?? {}
-    const base = new Set(listed)
-    /* A file of another build is laid out only while it is in hand: it is not `main.tex`'s document. */
+    const base = new Set(reviewed)
+    /* A file of another build is not `main.tex`'s document, so it is laid out only while it is in hand — or
+       while a change waits on it (2.26.6). A change is shown and answered where it sits in the source, and a
+       change found on disk in a standalone figure source or a submission's abstract is drawn nowhere else in
+       this pane: left out, it was counted by the walk, the Inbox and Accept all, and not in sight. After
+       `main.tex`'s files, whatever is picked. */
     const wanted = filesOf(paper).filter(
-      (one) => (base.has(one) && (paper.files.includes(one) || one === file)) || dirtyFiles.includes(one),
+      (one) => (base.has(one) && (paper.files.includes(one) || one === file || waitedOn.has(one))) || dirtyFiles.includes(one),
     )
     const inList = new Set(wanted)
     return wanted.filter((one) => {
@@ -1605,15 +1620,6 @@ export function Workspace({
   const walkable = useMemo(() => proposals.filter((p) => p.held !== 'gone' && p.kind !== 'deleted'), [proposals])
   const outOfDate = useMemo(() => proposals.filter((p) => p.held === 'gone'), [proposals])
   const deletedFiles = useMemo(() => proposals.filter((p) => p.kind === 'deleted'), [proposals])
-  /* What suggestions are walked and listed about: the files listed, and under a pick also any file of another
-     build (#71) that a suggestion waits on. No part can hold one — it is not `main.tex`'s document — so the
-     narrowing rule would hide it for good, and a suggestion list_proposals and Accept all count as waiting would
-     be nowhere on the page. It is listed after the files shown, its row saying which build it is of. */
-  const reviewed = useMemo(() => {
-    if (!focus) return listed
-    const extra = (paper.others ?? []).filter((one) => !listed.includes(one) && proposals.some((p) => p.file === one))
-    return extra.length ? [...listed, ...extra] : listed
-  }, [focus, listed, paper.others, proposals])
   const rawStops = useMemo(() => stopsOf(walkable, reviewed), [walkable, reviewed])
   /* Which version of a passage is the one shown, for stops that are versions of one passage: the others are not drawn, and answering is of the one shown. */
   const [shownVersion, setShownVersion] = useState<ReadonlyMap<string, number>>(() => new Map())
