@@ -54,6 +54,25 @@ export interface Engine {
   path: string
   /** A Tectonic this module fetched (`install.ts`), as opposed to one the person installed. */
   managed?: true
+  /**
+   * For `latexmk` only: the engine it drives, when the paper named one
+   * (`chooseEngine`). Absent is `-pdf`, pdfLaTeX, which is what `latexmk` is
+   * told when the paper names nothing.
+   */
+  program?: TexEngine
+}
+
+/** The engines `latexmk` can drive, and that run bare when there is no `latexmk`. */
+export type TexEngine = 'pdflatex' | 'xelatex' | 'lualatex'
+
+const DRIVEN: readonly EngineName[] = ['pdflatex', 'xelatex', 'lualatex']
+
+/** `latexmk`'s switch for each engine it drives. */
+const LATEXMK_MODE: Record<TexEngine, string> = { pdflatex: '-pdf', xelatex: '-xelatex', lualatex: '-lualatex' }
+
+/** The program that really typesets: the engine, or for `latexmk` the one it drives. What the confinement's environment is shaped for. */
+export function typesetter(engine: Engine): EngineName {
+  return engine.name === 'latexmk' && engine.program ? engine.program : engine.name
 }
 
 /**
@@ -226,6 +245,11 @@ export function chooseEngine(found: readonly Engine[], named: ReturnType<typeof 
   }
   if (named) {
     const engine = found.find((one) => one.name === named.name)
+    /* A named pdflatex, xelatex or lualatex is run through `latexmk` when there
+       is one: the same engine, and the bibliography and the index are made as
+       well. Alone, the engine runs neither. */
+    const latexmk = engine && DRIVEN.includes(named.name) ? found.find((one) => one.name === 'latexmk') : undefined
+    if (engine && latexmk) return { ok: true, engine: { ...latexmk, program: named.name as TexEngine } }
     if (engine) return { ok: true, engine }
     return {
       ok: false,
@@ -260,14 +284,19 @@ export interface Run {
  * for the same paper and the same bytes out. So the first run is cached-only,
  * and only when THAT fails for want of a file is it run again allowed to fetch.
  *
+ * ## `latexmk`, told which engine
+ *
+ * `-pdf` is pdfLaTeX. A paper that names `xelatex` or `lualatex` and is run
+ * through `latexmk` (`chooseEngine`) gets `-xelatex` or `-lualatex` in its
+ * place, and everything else the same: `latexmk` then runs that engine, and
+ * biber or BibTeX and `makeindex` between its runs, as often as it takes.
+ *
  * ## The bare engines
  *
- * `pdflatex`, `xelatex` and `lualatex` are run twice, which settles
- * cross-references and a table of contents, and do NOT run BibTeX or biber —
- * a bibliography needs `latexmk` or Tectonic, which drive that themselves. The
- * page says so when it picks one of these. Untested against a real binary on
- * the machine this was written on, which has none of them; the argument lists
- * are what the manuals say and what the tests pin.
+ * `pdflatex`, `xelatex` and `lualatex` alone — named by the paper on a machine
+ * with no `latexmk` — are run twice, which settles cross-references and a
+ * table of contents, and do NOT run BibTeX or biber: a citation prints as “?”.
+ * The build says so (`bareNote`).
  */
 export function runsFor(engine: Engine, main: string, out: string): Run[] {
   if (engine.name === 'tectonic') {
@@ -278,10 +307,26 @@ export function runsFor(engine: Engine, main: string, out: string): Run[] {
     ]
   }
   if (engine.name === 'latexmk') {
-    return [{ argv: [engine.path, '-norc', '-pdf', ...TEX, `-outdir=${out}`, main] }]
+    return [{ argv: [engine.path, '-norc', LATEXMK_MODE[engine.program ?? 'pdflatex'], ...TEX, `-outdir=${out}`, main] }]
   }
   const once: Run = { argv: [engine.path, ...TEX, `-output-directory=${out}`, main] }
   return [once, once]
+}
+
+/**
+ * What a build by a bare engine says about the bibliography, or null.
+ *
+ * Only for a paper that has one, or a glossary, to make: `source` is
+ * `main.tex`, where `\addbibresource` and `\makeglossaries` are.
+ */
+export function bareNote(engine: Engine, source: string): string | null {
+  if (!DRIVEN.includes(engine.name)) return null
+  const code = source.replace(/(^|[^\\])%.*$/gm, '$1')
+  if (!/\\(?:addbibresource|bibliography|printbibliography|makeglossaries|makeindex)\b/.test(code)) return null
+  return (
+    `Compiled with ${engine.name} alone, which makes no bibliography: every citation prints as “?” and no glossary or index is made. `
+    + `That needs latexmk, which is not installed on this machine; with a TeX Live that has it, the paper is compiled with latexmk -${engine.name === 'pdflatex' ? 'pdf' : engine.name}.`
+  )
 }
 
 /**
@@ -319,7 +364,7 @@ export function partRunsFor(engine: Engine, main: string, out: string, ahead: st
     ]
   }
   if (engine.name === 'latexmk') {
-    return [{ argv: [engine.path, '-norc', '-pdf', '-bibtex-', ...TEX, `-outdir=${out}`, `-usepretex=${ahead}`, main] }]
+    return [{ argv: [engine.path, '-norc', LATEXMK_MODE[engine.program ?? 'pdflatex'], '-bibtex-', ...TEX, `-outdir=${out}`, `-usepretex=${ahead}`, main] }]
   }
   const job = main.replace(/\.tex$/, '')
   const once: Run = { argv: [engine.path, ...TEX, `-output-directory=${out}`, `-jobname=${job}`, `${ahead}\\input{${main}}`] }

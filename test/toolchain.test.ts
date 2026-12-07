@@ -228,7 +228,8 @@ describe('which engine, now that one may be fetched', () => {
   })
 
   test('a paper that names its engine gets that one whatever the order, and latexmk is told what it always was', () => {
-    expect(chooseEngine([own, latexmk, xelatex], { name: 'xelatex' }, true)).toEqual({ ok: true, engine: xelatex })
+    expect(chooseEngine([own, xelatex], { name: 'xelatex' }, true)).toEqual({ ok: true, engine: xelatex })
+    expect(chooseEngine([own, latexmk, xelatex], { name: 'xelatex' }, true)).toEqual({ ok: true, engine: { ...latexmk, program: 'xelatex' } })
     expect(chooseEngine([own, latexmk], { name: 'tectonic' }, true)).toEqual({ ok: true, engine: own })
     expect(chooseEngine([fetched, latexmk], { name: 'tectonic' })).toEqual({ ok: true, engine: fetched })
     expect(runsFor(latexmk, 'main.tex', '/o')[0]!.argv).toEqual([

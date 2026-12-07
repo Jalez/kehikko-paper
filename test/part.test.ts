@@ -166,6 +166,15 @@ describe('what an engine is told, for a part', () => {
     ])
   })
 
+  test('latexmk driving the engine the paper named: that engine’s switch in place of -pdf, nothing else changed', () => {
+    const engine: Engine = { name: 'latexmk', path: '/Library/TeX/texbin/latexmk', program: 'lualatex' }
+    const argv = partRunsFor(engine, 'main.tex', '/tmp/out', ahead)[0]!.argv
+    expect(argv.slice(0, 4)).toEqual(['/Library/TeX/texbin/latexmk', '-norc', '-lualatex', '-bibtex-'])
+    expect(argv).not.toContain('-pdf')
+    expect(argv).toContain('-usepretex=\\includeonly{chapters/a,chapters/b}')
+    expect(partRunsFor({ ...engine, program: 'xelatex' }, 'main.tex', '/tmp/out', ahead)[0]!.argv[2]).toBe('-xelatex')
+  })
+
   test('a bare engine: the line and an \\input in place of the file name, still called main', () => {
     const engine: Engine = { name: 'xelatex', path: '/usr/bin/xelatex' }
     const runs = partRunsFor(engine, 'main.tex', '/tmp/out', ahead)

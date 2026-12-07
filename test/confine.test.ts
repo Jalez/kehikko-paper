@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { buildDir, compile, forgetBuilds, readPdf } from '../compile/build.ts'
+import { typesetter } from '../compile/engine.ts'
 import {
   SANDBOX_EXEC,
   cacheFolders,
@@ -182,6 +183,13 @@ describe('the environment of a confined engine', () => {
     expect(tectonic.XDG_CACHE_HOME).toBe('/x')
     expect(tectonic.VARTEXFONTS).toBeUndefined()
     expect(tectonic.TMPDIR).toBe('/t/kehikot-paper/tex-cache/tmp')
+  })
+
+  test('latexmk driving lualatex is shaped for LuaTeX: its font cache is the cache’s too', () => {
+    const engine = { name: 'latexmk', path: '/Library/TeX/texbin/latexmk', program: 'lualatex' } as const
+    expect(typesetter(engine)).toBe('lualatex')
+    expect(confinedEnv(env, places(), null, typesetter(engine)).TEXMFVAR).toBe('/t/kehikot-paper/tex-cache/luatex')
+    expect(typesetter({ name: 'latexmk', path: '/x/latexmk' })).toBe('latexmk')
   })
 
   test('every folder it names is one build.ts makes', () => {

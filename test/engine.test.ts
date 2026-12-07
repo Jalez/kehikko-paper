@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { chooseEngine, envFor, findEngines, namedEngine, runsFor, searchDirs, wantsNetwork, type Engine } from '../compile/engine.ts'
+import { bareNote, chooseEngine, envFor, findEngines, namedEngine, runsFor, searchDirs, wantsNetwork, type Engine } from '../compile/engine.ts'
 import { problemsFrom, tailOf } from '../compile/log.ts'
 
 /**
@@ -50,6 +50,38 @@ describe('the paper names its engine', () => {
     expect(chooseEngine(found, { unknown: 'arara' }).ok).toBe(false)
     const none = chooseEngine([], null)
     expect(none.ok === false && none.why).toContain('brew install tectonic')
+  })
+
+  test('a named pdflatex, xelatex or lualatex goes through latexmk when there is one, told that engine', () => {
+    const tex = (name: Engine['name']) => at(name, '/Library/TeX/texbin')
+    const found = [at('tectonic'), tex('latexmk'), tex('pdflatex'), tex('xelatex'), tex('lualatex')]
+    for (const [name, flag] of [['lualatex', '-lualatex'], ['xelatex', '-xelatex'], ['pdflatex', '-pdf']] as const) {
+      const chosen = chooseEngine(found, { name })
+      expect(chosen).toEqual({ ok: true, engine: { ...tex('latexmk'), program: name } })
+      if (!chosen.ok) throw new Error('unreachable')
+      expect(runsFor(chosen.engine, 'main.tex', '/tmp/out')).toEqual([
+        {
+          argv: ['/Library/TeX/texbin/latexmk', '-norc', flag, '-no-shell-escape', '-interaction=nonstopmode', '-halt-on-error', '-file-line-error', '-synctex=1', '-outdir=/tmp/out', 'main.tex'],
+        },
+      ])
+    }
+    /* Named latexmk or tectonic is that program; named nothing keeps the order it had. */
+    expect(chooseEngine(found, { name: 'latexmk' })).toEqual({ ok: true, engine: tex('latexmk') })
+    expect(chooseEngine(found, { name: 'tectonic' })).toEqual({ ok: true, engine: at('tectonic') })
+    expect(chooseEngine(found, null)).toEqual({ ok: true, engine: at('tectonic') })
+    /* latexmk without the engine the paper names is no way to run it. */
+    const missing = chooseEngine([tex('latexmk')], { name: 'lualatex' })
+    expect(missing.ok === false && missing.why).toContain('lualatex is not installed')
+  })
+
+  test('a bare engine says that the bibliography needs latexmk, for a paper that has one', () => {
+    const cites = '% !TEX program = lualatex\n\\addbibresource{references.bib}\n'
+    expect(bareNote(at('lualatex'), cites)).toContain('needs latexmk')
+    expect(bareNote(at('lualatex'), cites)).toContain('latexmk -lualatex')
+    expect(bareNote(at('pdflatex'), cites)).toContain('latexmk -pdf')
+    expect(bareNote(at('lualatex'), '\\documentclass{article}\n% \\addbibresource{x.bib}\n')).toBeNull()
+    expect(bareNote({ ...at('latexmk'), program: 'lualatex' }, cites)).toBeNull()
+    expect(bareNote(at('tectonic'), cites)).toBeNull()
   })
 })
 
