@@ -136,10 +136,31 @@ pane offers to fetch one: see "The managed compiler" below.
 4. The Tectonic this module fetched.
 5. `pdflatex`, `xelatex`, `lualatex`, bare.
 
-**A paper can name its engine**, in the paper: `% !TEX program = xelatex` in
-the first lines of `main.tex` — the magic comment TeXShop, TeXstudio and VS
-Code's LaTeX Workshop already read. If that engine is not installed the page
+**A paper names its engine with a magic comment, and that is the only knob a
+template needs.** `% !TEX program = pdflatex`, `xelatex` or `lualatex` (or
+`latexmk`, `tectonic`) in the first twenty lines of `main.tex` — the comment
+TeXShop, TeXstudio, VS Code's LaTeX Workshop and Overleaf already read, so a
+template that says so for one of them needs nothing more said for Paper. No
+template, class or file layout is known to this module by name; the comment is
+the whole of what it reads to decide. If that engine is not installed the page
 says so rather than using another.
+
+**A named engine is driven by `latexmk` when there is one.** For
+`pdflatex`, `xelatex` and `lualatex`, when a TeX Live's `latexmk` is found as
+well, the paper is compiled with `latexmk -pdf`, `-xelatex` or `-lualatex` —
+the engine it named, with biber or BibTeX, `makeindex` and as many reruns as it
+takes between its runs. For a named `lualatex` that is
+
+    latexmk -norc -lualatex -no-shell-escape -interaction=nonstopmode -halt-on-error -file-line-error -synctex=1 -outdir=<build> main.tex
+
+Which bibliography tool runs is `latexmk`'s to see from what the engine wrote
+(a `.bcf` is biber's, `\bibdata` in the `.aux` BibTeX's), so the
+`% !BIB program = biber|bibtex` comment some editors read needs nothing here:
+it says what `latexmk` finds out anyway. Without a `latexmk`, the named engine
+runs bare (below), and the problems list says that its citations print as “?”
+because the bibliography needs `latexmk`. A glossary that `glossaries` builds
+with `automake` is not made: that option runs `makeindex` through shell escape,
+which is off for every engine (next paragraph).
 
 **A `.tex` file is a program, and it is somebody else's.** Every engine is
 spawned from an argument array — there is no shell anywhere — with shell escape
@@ -176,11 +197,12 @@ skips a network round trip on every compile; only when that fails for want of a
 file is it run again allowed to fetch. A paper's first compile on a machine may
 therefore take as long as downloading its packages does.
 
-**The bare engines** (`pdflatex`, `xelatex`, `lualatex`) are run twice and do
-not run BibTeX or biber; a bibliography wants `latexmk` or Tectonic. The TeX
-Live argument lists — `latexmk`'s included — are pinned by tests and have
-**not** been run against real binaries: the machine this was written on has
-only Tectonic.
+**The bare engines** (`pdflatex`, `xelatex`, `lualatex`), run only when the
+paper names one and there is no `latexmk`, are run twice and do not run BibTeX
+or biber; a bibliography wants `latexmk` or Tectonic, and a paper with one is
+told so in its problems list. The TeX Live argument lists are pinned by tests;
+`latexmk -lualatex` has been run, confined, on an 82-page LuaLaTeX thesis with
+biber on TeX Live 2026.
 
 **Class and style files beside `main.tex` are found**, as are files in
 subfolders that the paper names with their folder (`\input{chapters/a}`,
@@ -559,7 +581,7 @@ source is the same whichever part is picked, and `main.tex` is never edited.
 
 | Engine | How `\includeonly` is given from outside |
 | --- | --- |
-| `latexmk` | `-usepretex=\includeonly{…}`, and `-bibtex-`: the bibliography is the whole paper's, and a biber run over one part's citations would renumber it |
+| `latexmk` | `-usepretex=\includeonly{…}` with the same `-pdf`, `-xelatex` or `-lualatex` as the whole paper, and `-bibtex-`: the bibliography is the whole paper's, and a biber run over one part's citations would renumber it |
 | `pdflatex`, `xelatex`, `lualatex` | `\includeonly{…}\input{main.tex}` in place of the file name, with `-jobname=main` |
 | Tectonic | a two-line file saying the same, in a mirror of the paper's folder — below |
 

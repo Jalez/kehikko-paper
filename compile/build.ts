@@ -26,6 +26,7 @@ import { onProjectLeft } from '../stale.ts'
 import { MAIN, hashesOf, paperRoot, projectOf, readPaper } from '../store.ts'
 import {
   HOW_TO_INSTALL,
+  bareNote,
   chooseEngine,
   envFor,
   findEngines,
@@ -34,6 +35,7 @@ import {
   partRunsFor,
   pathFirst,
   runsFor,
+  typesetter,
   texLiveDirs,
   wantsNetwork,
   type Engine,
@@ -529,6 +531,9 @@ async function once(
 
   const judged = judge({ engine, went, work, root, at: root, files: paper?.files ?? [MAIN] })
   const { ok, made, problems, mismatch, fetchable } = judged
+  /* A paper with a bibliography, compiled by a bare engine for want of a `latexmk`: its citations are “?”, and it says why. */
+  const bare = ok ? bareNote(engine, source) : null
+  if (bare) problems.unshift({ severity: 'warning', file: null, line: null, message: bare })
   /* Of that name only if nothing moved while the engine read it. */
   const steady = inputs !== null && named() === inputs
   if (steady && !timedOut && !unfetched(output)) {
@@ -701,7 +706,7 @@ export async function runAll(
   if (guard) {
     const unpacked = await biberReady(guard.places, plain, TIMEOUT_MS - (Date.now() - started), job, paper.biber)
     if (superseded()) return 'superseded'
-    env = confinedEnv(plain, guard.places, unpacked, engine.name)
+    env = confinedEnv(plain, guard.places, unpacked, typesetter(engine))
   }
   let mended = false
   for (let i = 0; i < runs.length; i += 1) {
@@ -726,7 +731,7 @@ export async function runAll(
       if (out) for (const name of names(out)) if (name.endsWith('.fdb_latexmk')) rmSync(join(out, name), { force: true })
       const unpacked = await biberReady(guard.places, plain, TIMEOUT_MS - (Date.now() - started), job, true)
       if (superseded()) return 'superseded'
-      env = confinedEnv(plain, guard.places, unpacked, engine.name)
+      env = confinedEnv(plain, guard.places, unpacked, typesetter(engine))
       i -= 1
       continue
     }
@@ -949,13 +954,20 @@ async function biberReady(places: Places, env: Record<string, string>, left: num
     if (ran.code !== 0) return null
     const halves = names(tmp)
       .filter((name) => name.startsWith('par-'))
-      .flatMap((user) => names(join(tmp, user)).map((cache) => join(tmp, user, cache, 'thin', 'biber')))
-      .filter(executable)
-      .map((path) => ({ path, at: statSync(path).mtimeMs }))
+      .flatMap((user) => names(join(tmp, user)).map((cache) => ({ cache, path: join(tmp, user, cache, 'thin', 'biber') })))
+      .filter((one) => executable(one.path))
+      .map((one) => ({ ...one, at: statSync(one.path).mtimeMs }))
       .sort((a, b) => b.at - a.at)
-    /* The one just taken out is the newest: every start takes it out again. */
-    if (halves[0] && Date.now() - halves[0].at < 120_000) {
-      symlinkSync(halves[0].path, link)
+    /* The packed file names the folder it unpacks to (`cache-<40 hex>`), and a
+       start finds that folder already there and takes nothing out again — as
+       when a TeX Live update rewrites the same biber with a new date. So the
+       half is the one in the folder the file names; failing that, one just
+       taken out. */
+    const packed = readFileSync(theirs)
+    const half = halves.find((one) => /^cache-[0-9a-f]{40}$/.test(one.cache) && packed.includes(one.cache.slice('cache-'.length)))
+      ?? (halves[0] && Date.now() - halves[0].at < 120_000 ? halves[0] : undefined)
+    if (half) {
+      symlinkSync(half.path, link)
       return dir
     }
     writeFileSync(join(dir, NOT_PACKED), '')
@@ -1534,7 +1546,7 @@ async function partOnce(
   const work = join(pdir, 'work')
   const good = join(pdir, 'good')
   const stamp = createHash('sha256')
-    .update([engine.name, only.join('\0'), whole?.aux ?? '', JSON.stringify(Object.entries(hashes).sort())].join('\n'))
+    .update([typesetter(engine) === engine.name ? engine.name : `${engine.name} ${typesetter(engine)}`, only.join('\0'), whole?.aux ?? '', JSON.stringify(Object.entries(hashes).sort())].join('\n'))
     .digest('hex')
     .slice(0, 24)
 
