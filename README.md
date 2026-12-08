@@ -59,9 +59,39 @@ the whole rule, found with the protocol's `moduleDir` like every other module's
 material. A thesis is not a special case: it is one paper in that folder, with
 its `chapters/`, `figures/`, `.cls` and `references.bib` beside it.
 
+**On the tree of spaces, one paper per project.** Once Kehikot has moved a
+project to its tree of spaces, the project has one paper, and its files mirror
+the tree: Root's folder, `.kehikot/modules/paper/`, holds the frame,
+`frame.tex` — the one preamble, from `\documentclass` to `\begin{document}` —
+and every space, Root among them, keeps its own text in its own folder,
+`<space>/modules/paper/section.tex`, with whatever that text names beside it.
+The sections are read in the tree's order, each under its space's name at the
+level its depth gives (`\section` for a top-level space, one deeper per level,
+a styled paragraph past `\subparagraph`; Root's own text has none). A section
+names its own files relative to its own folder. A section cannot load a
+package — LaTeX allows that only in the preamble — so a package a section needs
+goes in the frame. Every file of that paper is named relative to `.kehikot/`
+(`spaces/auth/modules/paper/section.tex`), and the confinement root is
+`.kehikot/` with only the paper's folders in it readable or writable. Which
+spaces there are, and their order and names, are asked of Kehikot
+(`spaces.tree`, `tree.ts`), never read from the folders.
+
+The first time Paper sees such a project, each epic's paper is moved in once
+(`move.ts`): to the space that holds its epic now (Root for an epic no longer
+in the tree), its `main.tex`'s document becoming that space's `section.tex` and
+its other files going beside it; every preamble's lines go into the frame, each
+once. A real clash (a macro defined differently, a package with other options,
+two titles) is not guessed: neither side goes in, both are listed in a block at
+the top of the frame, and the Inbox asks the person to settle them until the
+block is gone. A second paper for the same space is not moved and is listed
+there too. Through the protocol's `copyIntoTree`, switched by Root's
+`moved.json`; the old `.kehikot/paper/` is kept for the person to remove.
+
 | Where                                        | Means                                              |
 | -------------------------------------------- | -------------------------------------------------- |
 | `<project>/.kehikot/paper/<epic>/main.tex`   | a paper. The only place one is looked for          |
+| `<project>/.kehikot/modules/paper/frame.tex` | on the tree: the project's one paper, its preamble |
+| `<space>/modules/paper/section.tex`          | on the tree: that space's own text                 |
 | `PORT`                                       | 7870 by default                                    |
 | `KEHIKOT_ORIGINS`                            | who may frame this page; every local host origin by default |
 

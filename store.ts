@@ -12,9 +12,10 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path'
 
-import { KEHIKOT_DIR, moduleDir, moduleFolder } from 'kehikot-module-protocol'
+import { KEHIKOT_DIR, flatten, kehikotDir, moduleDir, moduleFolder, rooted } from 'kehikot-module-protocol'
+import { projectOnTree } from 'kehikot-module-protocol/serve'
 
 import { NO_BIBLIOGRAPHY, bibFilesNamed, parseBib, resolveCite, type Bibliography } from './latex/bib.ts'
 import { onBoundary } from './latex/edit.ts'
@@ -23,6 +24,7 @@ import { findMacros, parseLatex, plainText, type Block, type Macro, type ParsedD
 import { ID } from './manifest.ts'
 import { filesOf } from './src/lib/files.ts'
 import { templateById, titleFor, type TemplateFile } from './templates.ts'
+import { treeOf } from './tree.ts'
 
 /**
  * The papers on this machine, and the one rule about where they may come from.
@@ -164,6 +166,103 @@ export interface PaperRoot {
   epic: string
   /** The directory `main.tex` sits in. Every path is confined to THIS. */
   dir: string
+  /** Which files the document is made of and where each one's own names resolve. See `Layout`. */
+  layout: Layout
+}
+
+/**
+ * Which files a paper's document is made of, in reading order, and the folder each one's relative names
+ * (`\input`, `\includegraphics`, a `.bib`) resolve against.
+ *
+ * ## One paper per project, on the tree of spaces
+ *
+ * Once the host has moved a project to the tree of spaces (`projectOnTree`), the project has ONE paper.
+ * Root's folder (`.kehikot/modules/paper/`) holds its frame, `frame.tex`: the one preamble every section
+ * is typeset under, from `\documentclass` to `\begin{document}`. Every space — Root among them — keeps its
+ * own text in its own folder, `<space>/modules/paper/section.tex`, with whatever that text names beside it.
+ * The sections are read in the tree's order, each under a heading that is the space's name at the level
+ * its depth gives (`headingLevel`): the same rule at every depth.
+ *
+ * Every file of that paper is named relative to the project's `.kehikot/` — `modules/paper/frame.tex`,
+ * `spaces/auth/modules/paper/section.tex` — which is `dir` here and the spelling `spaceOfKehikotPath` reads,
+ * so which space a file is a section of is never a second rule. A section names its own files relative to
+ * its own folder, as LaTeX's `import` package has it, which is how the build includes it.
+ *
+ * ## The paper of an epic, before the tree
+ *
+ * In a project not on the tree (an older host, a project not moved), each epic's paper is its own folder,
+ * `.kehikot/paper/<epic>/`, made of `main.tex` and what it includes, as it always was: one entry, read
+ * from its own folder.
+ */
+export interface Layout {
+  /** The file whose preamble the document has: `main.tex` of an epic's paper, Root's `frame.tex` on the tree. */
+  frame: string
+  /** The folder the frame's own names resolve against, relative to the paper's root: `''` or `modules/paper`. */
+  frameBase: string
+  /** The sections after the frame, in reading order: each one's file, its folder, and the heading it is read under. */
+  sections: { file: string; base: string; heading: { level: number; text: string } | null }[]
+  /** Every folder the paper's files may be in, relative to the paper's root. `''` is all of it. */
+  folders: string[]
+}
+
+/** The layout of an epic's paper: `main.tex`, its own folder, nothing more. */
+const ONE_FOLDER: Layout = { frame: 'main.tex', frameBase: '', sections: [], folders: [''] }
+
+/** Root's frame on the tree: the one preamble. */
+export const FRAME = 'frame.tex'
+/** A space's own text on the tree, in its own folder. */
+export const SECTION = 'section.tex'
+
+/**
+ * The one paper of a project on the tree of spaces answers to this name on the wire, wherever in the tree
+ * the person is: there is one, and which part of it is on show is the space, not the name.
+ */
+export const PROJECT_PAPER = 'project'
+
+/**
+ * The name a paper is asked for by, as the paper answers to it: on the tree the project's one paper,
+ * whatever epic was said (a page standing at Root says none); before it, the epic, when it is one. Null
+ * for neither.
+ */
+export function paperKey(epic: unknown, project: string | null): string | null {
+  if (project !== null && projectOnTree(project)) return PROJECT_PAPER
+  return isEpic(epic) ? epic : null
+}
+
+/**
+ * The parser's level for a space's heading: `\section` (2) for a top-level space, one deeper for each
+ * level below it, and Root (depth 0) none — Root's own text is the document's. Past `\paragraph` the
+ * parser has no level; the build gives those a styled paragraph (`compile/tree.ts`).
+ */
+export function headingLevel(depth: number): number | null {
+  return depth > 0 ? depth + 1 : null
+}
+
+/**
+ * The project's one paper on the tree: its root (the project's `.kehikot/`, resolved) and its layout, read
+ * from the tree the host last said (`treeOf`). Null when the host has said nothing yet, or when Root's
+ * folder holds no frame: no paper, the way an epic's folder without `main.tex` is none.
+ */
+function treePaper(project: string): PaperRoot | null {
+  const at = treeOf(project)
+  const base = kehikotDir(project)
+  const dir = confine(project, KEHIKOT_DIR)
+  if (!at || base === null || dir === null) return null
+  const sections: Layout['sections'] = []
+  const folders: string[] = []
+  /* THE walk of the tree, from the protocol's subtree core: Root first, then each space in the tree's order. */
+  for (const { node } of flatten(rooted(at.tree))) {
+    const folder = (moduleDir(project, ID, node.ids) as string).slice(base.length + 1)
+    folders.push(folder)
+    const file = `${folder}/${SECTION}`
+    const level = headingLevel(node.depth)
+    if (confine(dir, file) !== null && existsSync(join(dir, file))) sections.push({ file, base: folder, heading: level === null ? null : { level, text: node.name } })
+  }
+  const frameBase = folders[0]!
+  const frame = `${frameBase}/${FRAME}`
+  const framePath = confine(dir, frame)
+  if (!framePath || !existsSync(framePath)) return null
+  return { epic: PROJECT_PAPER, dir, layout: { frame, frameBase, sections, folders } }
 }
 
 /**
@@ -221,6 +320,10 @@ export function projectOf(projectPath: string | null | undefined): string | null
  */
 export function roots(project: string | null): PaperRoot[] {
   if (project === null) return []
+  if (projectOnTree(project)) {
+    const one = treePaper(project)
+    return one ? [one] : []
+  }
   const papers = confine(project, KEHIKOT_DIR)
   const dir = papers === null ? null : papersDir(project)
   if (dir === null) return []
@@ -240,7 +343,7 @@ export function roots(project: string | null): PaperRoot[] {
     if (!isEpic(entry)) continue
     const at = confine(dir, entry)
     if (!at || !existsSync(join(at, MAIN))) continue
-    out.push({ epic: entry, dir: at })
+    out.push({ epic: entry, dir: at, layout: ONE_FOLDER })
   }
   return out
 }
@@ -505,6 +608,8 @@ function copyable(folder: string): Copyable | { why: string } {
  */
 export function keepsPapers(project: string | null): boolean {
   if (project === null) return false
+  /* On the tree, the project keeps a paper when Root's folder holds its frame. */
+  if (projectOnTree(project)) return treePaper(project) !== null
   try {
     return statSync(papersDir(project)).isDirectory()
   } catch {
@@ -528,7 +633,13 @@ export function keepsPapers(project: string | null): boolean {
  * which is exactly what something about to run git in a directory has to know.
  */
 export function paperRoot(epic: string, project: string | null): string | null {
-  return roots(project).find((r) => r.epic === epic)?.dir ?? null
+  return paperAt(epic, project)?.dir ?? null
+}
+
+/** The same, with the paper's layout: which files its document is made of. */
+export function paperAt(epic: string, project: string | null): PaperRoot | null {
+  const key = paperKey(epic, project)
+  return roots(project).find((r) => r.epic === key) ?? null
 }
 
 /**
@@ -797,6 +908,33 @@ export interface Paper {
    * Optional: a paper read by an older server, or built in a test, says nothing of it.
    */
   builds?: Record<string, string>
+  /**
+   * Preamble lines that clashed when a project's papers were moved into its one paper on the tree of
+   * spaces, as the frame still lists them for the person to settle (`clashesIn`): each one as it was
+   * written, with the paper it came from. Empty when there are none, or none are left. Optional, like `builds`.
+   */
+  clashes?: string[]
+}
+
+/** The first line of the block in a frame that lists the preamble lines to settle; written by the move (`move.ts`). */
+export const CLASHES_BEGIN = '% Kehikot: these preamble lines clashed when the papers were moved into one. Settle each, then delete this block.'
+/** Its last line. */
+export const CLASHES_END = '% Kehikot: end of the lines to settle.'
+
+/**
+ * The lines a frame still lists to settle: everything between `CLASHES_BEGIN` and `CLASHES_END`, without
+ * the comment mark. The person settles them by editing the frame and deleting the block; the Inbox item
+ * that asks for it stands as long as the block does.
+ */
+export function clashesIn(source: string): string[] {
+  const lines = source.split('\n').map((line) => line.trimEnd())
+  const from = lines.indexOf(CLASHES_BEGIN)
+  if (from === -1) return []
+  const to = lines.indexOf(CLASHES_END, from + 1)
+  return lines
+    .slice(from + 1, to === -1 ? undefined : to)
+    .map((line) => line.replace(/^%\s?/, ''))
+    .filter((line) => line.trim() !== '')
 }
 
 
@@ -839,7 +977,7 @@ export function listPapers(project: string | null): PaperBrief[] {
   for (const root of roots(project)) {
     /* One unreadable paper must not make the other ten unreachable: `walk`
        answers null for it and the list goes on. */
-    const walked = walk(root.dir)
+    const walked = walk(root.dir, root.layout)
     if (!walked) continue
     out.push({
       epic: root.epic,
@@ -963,7 +1101,7 @@ const MAX_SCAN_DEPTH = 4
  * They are not folded into the reading view, which stays `main.tex`'s document; they are files the
  * editor can open, a suggestion can be filed on and accepted into, and review compares.
  */
-function othersOf(root: string, taken: ReadonlySet<string>, hashes: Record<string, string>, builds: Record<string, string> = {}): string[] {
+function othersOf(root: string, taken: ReadonlySet<string>, hashes: Record<string, string>, builds: Record<string, string> = {}, folders: readonly string[] = ['']): string[] {
   const texs: string[] = []
   const scan = (dir: string, relative: string, depth: number): void => {
     if (depth > MAX_SCAN_DEPTH || texs.length >= MAX_SCANNED_TEX) return
@@ -989,7 +1127,8 @@ function othersOf(root: string, taken: ReadonlySet<string>, hashes: Record<strin
       else if (found.isFile() && name.endsWith('.tex')) texs.push(to)
     }
   }
-  scan(root, '', 0)
+  /* Only the paper's own folders: on the tree, `.kehikot/` holds every other module's files too. */
+  for (const folder of folders) scan(folder ? join(root, folder) : root, folder, 0)
 
   const read = new Map<string, string | null>()
   const readOne = (file: string): string | null => {
@@ -1105,7 +1244,8 @@ function othersOf(root: string, taken: ReadonlySet<string>, hashes: Record<strin
  * saying which file was not there — a sentence a reader can act on, where
  * silently skipping it would present a paper with a hole in it as complete.
  */
-function walk(root: string): Walked | null {
+function walk(root: string, layout: Layout = ONE_FOLDER): Walked | null {
+  const MAIN = layout.frame
   const main = confine(root, MAIN)
   if (!main || !existsSync(main)) return null
 
@@ -1127,39 +1267,48 @@ function walk(root: string): Walked | null {
     return null
   }
 
-  const exists = (target: string): boolean => {
-    for (const name of target.endsWith('.tex') ? [target] : [target, `${target}.tex`]) {
-      const path = confine(root, name)
+  /* A name as a file of the paper, from the folder it is named in; null when it is outside the paper's folders. */
+  const named = (base: string, target: string): string | null => {
+    const name = base ? posix.join(base, target) : target
+    return layout.folders.some((folder) => folder === '' || name.startsWith(`${folder}/`)) ? name : null
+  }
+  const existsIn = (base: string) => (target: string): boolean => {
+    for (const one of target.endsWith('.tex') ? [target] : [target, `${target}.tex`]) {
+      const name = named(base, one)
+      const path = name === null ? null : confine(root, name)
       if (path && existsSync(path)) return true
     }
     return false
   }
 
   const macros: ReadonlyMap<string, Macro> = findMacros(source)
-  const parsed = parseLatex(source, MAIN, macros, exists)
+  const parsed = parseLatex(source, MAIN, macros, existsIn(layout.frameBase))
   const blocks: PlacedBlock[] = []
   const files: string[] = [MAIN]
 
   const seen = new Set<string>([MAIN])
   const pulls: Record<string, Pull> = {}
   let narrowsItself = false
-  const fold = (from: readonly Block[], file: string, depth: number): void => {
+  const fold = (from: readonly Block[], file: string, depth: number, base: string): void => {
     for (const block of from) {
       if (block.kind !== 'include') {
-        blocks.push({ ...block, file })
+        /* A figure's files are named from the folder of the text that names them: of the paper, here. */
+        if (block.kind === 'figure' && base) blocks.push({ ...block, graphics: block.graphics.map((one) => named(base, one) ?? one), file })
+        else blocks.push({ ...block, file })
         continue
       }
       /* The parser reports `\includeonly{…}` as an include too. Read as it
          always was; that the paper has one is worth knowing. */
       if (block.via === 'includeonly' && file === MAIN) narrowsItself = true
-      const relative = block.target.endsWith('.tex') ? block.target : `${block.target}.tex`
-      const child = depth < MAX_INCLUDE_DEPTH && !seen.has(relative) ? confine(root, relative) : null
+      const inPaper = named(base, block.target.endsWith('.tex') ? block.target : `${block.target}.tex`)
+      const relative = inPaper ?? block.target
+      const child = inPaper !== null && depth < MAX_INCLUDE_DEPTH && !seen.has(inPaper) ? confine(root, inPaper) : null
       let chapter: ParsedDocument | null = null
       if (child && existsSync(child)) {
         try {
           if (statSync(child).size <= MAX_TEX_BYTES) {
             const bytes = readFileSync(child)
-            chapter = parseLatex(bytes.toString('utf8'), relative, macros, exists)
+            chapter = parseLatex(bytes.toString('utf8'), relative, macros, existsIn(base))
             hashes[relative] = hashOf(bytes)
           }
         } catch {
@@ -1185,12 +1334,44 @@ function walk(root: string): Walked | null {
          folding that away would drop the provenance note the author wrote at
          the top of the chapter. Comments survive; a real preamble cannot occur
          here because `\begin{document}` cannot. */
-      fold(chapter.blocks, relative, depth + 1)
+      fold(chapter.blocks, relative, depth + 1, base)
     }
   }
-  fold(parsed.blocks, MAIN, 0)
+  fold(parsed.blocks, MAIN, 0, layout.frameBase)
+  /* Each space's own text after the frame's, in the tree's order, under the space's name: what the build
+     includes from each section's own folder (`\import`), so its own names resolve against that folder. */
+  for (const section of layout.sections) {
+    const path = seen.has(section.file) ? null : confine(root, section.file)
+    let parsedSection: ParsedDocument | null = null
+    try {
+      if (path && statSync(path).size <= MAX_TEX_BYTES) {
+        const bytes = readFileSync(path)
+        parsedSection = parseLatex(bytes.toString('utf8'), section.file, macros, existsIn(section.base))
+        hashes[section.file] = hashOf(bytes)
+      }
+    } catch {
+      parsedSection = null
+    }
+    if (!parsedSection) continue
+    seen.add(section.file)
+    files.push(section.file)
+    pulls[section.file] = { by: MAIN, with: 'import', as: section.base }
+    if (section.heading) {
+      blocks.push({
+        kind: 'heading',
+        id: `space:${section.base}`,
+        srcStart: 0,
+        srcEnd: 0,
+        level: section.heading.level,
+        segments: [{ text: section.heading.text, srcStart: 0, srcEnd: 0, literal: false, styles: [] }],
+        numbered: true,
+        file: section.file,
+      })
+    }
+    fold(parsedSection.blocks, section.file, 1, section.base)
+  }
   const builds: Record<string, string> = {}
-  const others = othersOf(root, seen, hashes, builds)
+  const others = othersOf(root, seen, hashes, builds, layout.folders)
 
   return { source, bytes: size, blocks, files, hashes, pulls, narrowsItself, others, builds }
 }
@@ -1212,9 +1393,10 @@ function walk(root: string): Walked | null {
  */
 export function readPaper(epic: string, project: string | null): Paper | null {
   if (!isEpic(epic)) return null
-  const root = paperRoot(epic, project)
-  if (!root) return null
-  const walked = walk(root)
+  const at = paperAt(epic, project)
+  if (!at) return null
+  const root = at.dir
+  const walked = walk(root, at.layout)
   if (!walked) return null
   const { source, blocks, files, hashes, pulls, narrowsItself, others, builds } = walked
 
@@ -1238,7 +1420,7 @@ export function readPaper(epic: string, project: string | null): Paper | null {
    * says, and what a proposal about that prose has to quote.
    */
   const labels = buildLabelIndex(blocks)
-  const bibliography = readBibliography(root, source)
+  const bibliography = readBibliography(root, source, at.layout.frameBase)
   for (let i = 0; i < blocks.length; i++) {
     blocks[i] = mapSegments(blocks[i]!, (segment) => resolveCite(resolveRef(segment, labels), bibliography))
   }
@@ -1286,6 +1468,7 @@ export function readPaper(epic: string, project: string | null): Paper | null {
     narrowsItself,
     others,
     builds,
+    clashes: clashesIn(source),
   }
 }
 
@@ -1314,16 +1497,16 @@ export function readPaper(epic: string, project: string | null): Paper | null {
  */
 export function hashesOf(epic: string, project: string | null): Record<string, string> | null {
   if (!isEpic(epic)) return null
-  const root = paperRoot(epic, project)
-  if (!root) return null
-  return walk(root)?.hashes ?? null
+  const at = paperAt(epic, project)
+  if (!at) return null
+  return walk(at.dir, at.layout)?.hashes ?? null
 }
 
 /** The files of `main.tex`'s own document, in the order it reaches them, with the hashes `hashesOf` answers. Null when there is no paper. */
 export function shapeOf(epic: string, project: string | null): { files: string[]; hashes: Record<string, string> } | null {
   if (!isEpic(epic)) return null
-  const root = paperRoot(epic, project)
-  const walked = root ? walk(root) : null
+  const at = paperAt(epic, project)
+  const walked = at ? walk(at.dir, at.layout) : null
   return walked ? { files: walked.files, hashes: walked.hashes } : null
 }
 
@@ -1346,10 +1529,12 @@ export function shapeOf(epic: string, project: string | null): { files: string[]
  * added to the `.bib` a moment ago resolves on the next read. It is eighteen
  * kilobytes on the real thesis and the parse is linear.
  */
-function readBibliography(root: string, source: string): Bibliography {
+function readBibliography(root: string, source: string, base = ''): Bibliography {
   const files: string[] = []
   const entries = new Map(NO_BIBLIOGRAPHY.entries)
-  for (const named of bibFilesNamed(source)) {
+  for (const said of bibFilesNamed(source)) {
+    /* Named from the frame's folder, which is where the build finds it. */
+    const named = base ? posix.join(base, said) : said
     const path = confine(root, named)
     if (!path || !existsSync(path)) continue
     try {
