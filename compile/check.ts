@@ -5,9 +5,10 @@ import { dirname, join, relative } from 'node:path'
 import { carry, passageOf, runsTogether, touchesPassage, type Check, type Proposal } from '../latex/propose.ts'
 import { touched } from '../news.ts'
 import { onProjectLeft } from '../stale.ts'
-import { MAIN, confine, hashOf, paperRoot, projectOf, shapeOf } from '../store.ts'
+import { MAIN, confine, hashOf, paperAt, paperRoot, projectOf, shapeOf } from '../store.ts'
 import { TIMEOUT_MS, buildDir, engines, firstError, goodInputs, isBuilding, judge, linked, missingOf, names, newJob, onBuilds, real, runAll, stop, unfetched, type Job } from './build.ts'
 import { chooseEngine, namedEngine, needsBiber, runsFor, type Engine } from './engine.ts'
+import { driverText, inFolders, linkedTree } from './tree.ts'
 import { forgetVerdicts, inputsKey, inputsOf, known, remember, type Inputs, type Verdict } from './verdicts.ts'
 
 /**
@@ -125,10 +126,12 @@ function standingOf(project: string, epic: string): Standing | { why: string; no
   if (!root || !shape) return null
   const found = engines()
   if (!found.length) return { why: 'no LaTeX', none: true }
-  const main = bytesAt(root, MAIN)?.toString('utf8') ?? ''
+  const layout = paperAt(epic, project)?.layout
+  const main = bytesAt(root, layout?.frame ?? MAIN)?.toString('utf8') ?? ''
   const chosen = chooseEngine(found, namedEngine(main), needsBiber(main))
   if (!chosen.ok) return { why: chosen.why }
-  const inputs = inputsOf(root)
+  /* The one paper on the tree is named by its own folders, linked as the build links them, and not by every module's files beside them. */
+  const inputs = inputsOf(layout && inFolders(layout) ? linkedTree(root, layout, join(buildDir(root), 'inputs')) : root)
   if (inputs === null) return { why: 'the paper’s folder holds too many files to copy.' }
   /* The paper's own files as they were just read. */
   Object.assign(inputs.texts, shape.hashes)
@@ -474,7 +477,9 @@ async function tried(desk: Desk, one: Asked, job: Job, stopped: () => boolean): 
   const before = standingOf(project, epic)
   const changed = before && 'base' in before && before.base === desk.base ? one.changed() : null
   if (!before || !('base' in before) || !changed) return null
-  const source = (changed.get(MAIN) ?? bytesAt(root, MAIN))?.toString('utf8') ?? ''
+  const layout = paperAt(epic, project)?.layout
+  const frame = layout?.frame ?? MAIN
+  const source = (changed.get(frame) ?? bytesAt(root, frame))?.toString('utf8') ?? ''
   const chosen = chooseEngine(before.engines, namedEngine(source), needsBiber(source))
   const none = (why: string): Verdict => ({ ok: null, error: null, why, ms: Date.now() - started })
   if (!chosen.ok) return none(chosen.why)
@@ -490,6 +495,8 @@ async function tried(desk: Desk, one: Asked, job: Job, stopped: () => boolean): 
     mkdirSync(work, { recursive: true })
     for (const file of before.files) if (dirname(file) !== '.') mkdirSync(join(work, dirname(file)), { recursive: true })
     const copy = copied(root, project, join(dir, 'tree'), changed)
+    /* The one paper on the tree: its driver beside the copy's folders, as the build writes it (`compile/tree.ts`). */
+    if (layout && inFolders(layout)) writeFileSync(join(copy, MAIN), driverText(layout), { flag: 'wx' })
     const went = await runAll(runsFor(chosen.engine, MAIN, work), copy, chosen.engine, started, job, stopped, { root, project, biber: needsBiber(source) })
     if (went === 'superseded' || stopped()) return null
     if ('error' in went) return none(`${chosen.engine.name} could not be started: ${went.error}`)

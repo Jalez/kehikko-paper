@@ -70,6 +70,7 @@ import {
 import {
   MAIN,
   PAPERS_AT,
+  PROJECT_PAPER,
   filesOf,
   hashOf,
   hashesOf,
@@ -2773,7 +2774,8 @@ function partOf(query: URLSearchParams): string | null {
  */
 async function onTree(project: string): Promise<void> {
   const at = await learnTree(project)
-  if (at) moveIntoTree(project, at)
+  /* Compiled once moved, so the person sees at once whether the one paper compiles (a clash left out may be why not). */
+  if (at && moveIntoTree(project, at).outcome === 'moved') void compile(PROJECT_PAPER, project)
 }
 
 /**

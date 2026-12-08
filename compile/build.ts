@@ -23,7 +23,7 @@ import { gunzipSync } from 'node:zlib'
 
 import { touched } from '../news.ts'
 import { onProjectLeft } from '../stale.ts'
-import { MAIN, hashesOf, paperRoot, projectOf, readPaper } from '../store.ts'
+import { MAIN, hashesOf, paperAt, paperRoot, projectOf, readPaper } from '../store.ts'
 import {
   HOW_TO_INSTALL,
   bareNote,
@@ -61,6 +61,7 @@ import { canFetchBiber, managed } from './install.ts'
 import { biberAbsent, biberAdvice, biberMismatch, biberOffer, noBiber, problemsFrom, tailOf, type BiberMismatch, type Problem } from './log.ts'
 import { DRIVER, KEPT_PARTS, driverText, isIntermediate, onlyLine, planOf, toEvict, unresolved, type Plan } from './part.ts'
 import { BIBER_VERSION, BUNDLE_BIBLATEX } from './toolchain.ts'
+import { inFolders, linkedTree } from './tree.ts'
 import { inputsKey, inputsOf, remember } from './verdicts.ts'
 import {
   forward,
@@ -412,7 +413,7 @@ export function buildStatus(epic: string, project: string | null): BuildStatus |
   const found = engines()
   let source = ''
   try {
-    source = readFileSync(join(root, MAIN), 'utf8')
+    source = readFileSync(join(root, paperAt(epic, project)?.layout.frame ?? MAIN), 'utf8')
   } catch {
     /* `paperRoot` said there is a `main.tex`; if it went between the two
        calls the engine choice below is made as though it named none. */
@@ -482,13 +483,16 @@ async function once(
   root: string,
   job: Job,
   superseded: () => boolean,
+  /** A paper kept in folders, narrowed to these sections (a space's subtree), built in its own folder (`partDir`). */
+  narrowed: { dir: string; only: readonly string[]; stamp: string } | null = null,
 ): Promise<BuildStatus['last']> {
   const started = Date.now()
   const paper = readPaper(epic, project)
+  const layout = paperAt(epic, project)?.layout ?? null
   const hashes = hashesOf(epic, project) ?? {}
   const source = (() => {
     try {
-      return readFileSync(join(root, MAIN), 'utf8')
+      return readFileSync(join(root, layout?.frame ?? MAIN), 'utf8')
     } catch {
       return ''
     }
@@ -498,13 +502,21 @@ async function once(
   if (!chosen.ok) return job.last
   const engine = chosen.engine
   /* Named before the engine reads a byte, so that a file that moves meanwhile makes this run of another name. */
+  const dir = narrowed?.dir ?? buildDir(root)
+  /* Where the engine runs: the paper's own folder, or — the one paper on the tree, its sections in folders of
+     their own — a folder of links to them with the driver that includes them (`compile/tree.ts`). */
+  let cwd = root
+  try {
+    if (layout && inFolders(layout)) cwd = linkedTree(root, layout, dir, narrowed?.only ?? null)
+  } catch (error) {
+    return failed(engine, started, `The build folder ${dir} could not be made: ${(error as Error).message}`)
+  }
   const named = () => {
-    const all = inputsOf(root)
+    const all = inputsOf(cwd)
     return all && inputsKey(all, found)
   }
   const inputs = named()
 
-  const dir = buildDir(root)
   const work = join(dir, 'work')
   try {
     /* Emptied, so that a PDF left by the run before cannot be mistaken for
@@ -524,12 +536,12 @@ async function once(
     return failed(engine, started, `The build folder ${dir} could not be made: ${(error as Error).message}`)
   }
 
-  const went = await runAll(runsFor(engine, MAIN, work), root, engine, started, job, superseded, { root, project, biber: needsBiber(source) })
+  const went = await runAll(runsFor(engine, MAIN, work), cwd, engine, started, job, superseded, { root, project, biber: needsBiber(source) })
   if (went === 'superseded') return job.last
   if ('error' in went) return failed(engine, started, `${engine.name} could not be started: ${went.error}`)
   const { output, timedOut, confined } = went
 
-  const judged = judge({ engine, went, work, root, at: root, files: paper?.files ?? [MAIN] })
+  const judged = judge({ engine, went, work, root, at: cwd, files: paper?.files ?? [MAIN] })
   const { ok, made, problems, mismatch, fetchable } = judged
   /* A paper with a bibliography, compiled by a bare engine for want of a `latexmk`: its citations are “?”, and it says why. */
   const bare = ok ? bareNote(engine, source) : null
@@ -537,7 +549,7 @@ async function once(
   /* Of that name only if nothing moved while the engine read it. */
   const steady = inputs !== null && named() === inputs
   if (steady && !timedOut && !unfetched(output)) {
-    remember(inputs, { ok, error: ok ? null : firstError(problems), why: null, ms: Date.now() - started, missing: ok ? [] : missingOf(output, root) })
+    remember(inputs, { ok, error: ok ? null : firstError(problems), why: null, ms: Date.now() - started, missing: ok ? [] : missingOf(output, cwd) })
   }
   if (ok) {
     try {
@@ -547,23 +559,35 @@ async function once(
       let map: Record<string, PageSpan[]> = {}
       const sync = join(work, SYNC)
       if (existsSync(sync)) {
-        const table = tableFrom(sync)
+        const read = tableFrom(sync)
+        /* Named from the paper's root, whichever folder the engine ran in. */
+        const table = read && cwd !== root ? rebased(read, [cwd], root) : read
         if (table) {
           pages = table.pages
           map = pageMap(table, root)
-          job.table = { id, table }
+          if (!narrowed) job.table = { id, table }
         }
         renameSync(sync, join(dir, 'good', SYNC))
       } else {
         rmSync(join(dir, 'good', SYNC), { force: true })
-        job.table = null
+        if (!narrowed) job.table = null
       }
       renameSync(made, join(dir, 'good', PDF))
       /* After the PDF, which is what this run was for: a build whose
          intermediates could not be kept is still a build, and only the parts
          compiled on their own go without. */
       const aux = keepIntermediates(work, join(dir, 'good'))
-      const meta: Meta = { id, at: Date.now(), pages, engine: engine.name, hashes, map, ...(aux ? { aux } : {}), ...(steady ? { inputs } : {}) }
+      const meta: Meta | PartMeta = {
+        id,
+        at: Date.now(),
+        pages,
+        engine: engine.name,
+        hashes,
+        map,
+        ...(aux ? { aux } : {}),
+        ...(steady ? { inputs } : {}),
+        ...(narrowed ? { only: [...narrowed.only], stamp: narrowed.stamp, unresolved: [] } : {}),
+      }
       const scratch = join(dir, 'good', `${META}.tmp`)
       writeFileSync(scratch, JSON.stringify(meta))
       renameSync(scratch, join(dir, 'good', META))
@@ -1211,7 +1235,7 @@ function tableOf(root: string, part: string | null = null): { table: SyncTable; 
   if (!meta) return null
   if (job.table?.id !== meta.id) {
     const table = tableFrom(join(dir, 'good', SYNC))
-    job.table = table ? { id: meta.id, table } : null
+    job.table = table ? { id: meta.id, table: rebased(table, [join(dir, 'tree')], root) } : null
   }
   return job.table ? { table: job.table.table, meta } : null
 }
@@ -1329,6 +1353,13 @@ function rebased(table: SyncTable, trees: readonly string[], root: string): Sync
 function planFor(epic: string, project: string | null, files: readonly string[]): { plan: Plan | null; files: string[] } {
   const paper = readPaper(epic, project)
   if (!paper) return { plan: null, files: [] }
+  const layout = paperAt(epic, project)?.layout
+  if (layout && inFolders(layout)) {
+    /* The one paper on the tree, narrowed to a space: the sections of its subtree that are picked, compiled
+       by a driver that includes only them (`narrowedOnce`), not by `\includeonly`. */
+    const only = layout.sections.map((one) => one.file).filter((file) => files.includes(file))
+    return { plan: only.length ? { only, files: only } : null, files: paper.files }
+  }
   const picked = paper.files.filter((file) => files.includes(file))
   return { plan: planOf(picked, paper), files: paper.files }
 }
@@ -1413,6 +1444,18 @@ async function compiledPart(
       }
       const whole = async () => {
         job.last = await once(epic, project, root, job, superseded)
+      }
+      const layout = paperAt(epic, project)?.layout
+      if (layout && inFolders(layout)) {
+        /* The one paper narrowed to a space: its own run of the driver with only that subtree's sections,
+           whose numbers are its own, so it needs no whole build to read them from. */
+        if (ask.force) await whole()
+        if (superseded()) return
+        const key = partKey(plan.only)
+        const held = job.parts.get(key) ?? { last: null, table: null }
+        job.parts.set(key, held)
+        held.last = await once(epic, project, root, job, superseded, { dir: partDir(root, key), only: plan.only, stamp: key })
+        return
       }
       if (ask.force || !numbered() || (ask.full && stale())) {
         await whole()
