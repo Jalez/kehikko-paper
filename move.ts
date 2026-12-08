@@ -5,7 +5,7 @@ import { flatten, moduleDir, nodeOf, rooted, spaceIdsOf, spaceOfHeld } from 'keh
 import { copyIntoTree, movedIntoTree, projectOnTree, type TreeCopy } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
-import { CLASHES_BEGIN, CLASHES_END, FRAME, MAIN, SECTION, confine, isEpic } from './store.ts'
+import { BACK, CLASHES_BEGIN, CLASHES_END, FRAME, MAIN, SECTION, confine, isEpic } from './store.ts'
 import { type TreeAt } from './tree.ts'
 
 /**
@@ -142,17 +142,29 @@ export function mergedFrame(preambles: readonly { from: string; lines: readonly 
   return { frame, settle }
 }
 
-/** A section's text: the document's body, without the title it printed (the frame's is the paper's), and no blank lines around it. */
-export function sectionText(body: string): { text: string; titled: boolean } {
+/** A line that prints the bibliography: it goes in Root's back part, after every space, not inside one space's section. */
+const PRINTS_BIBLIOGRAPHY = /^\s*\\(?:printbibliography|bibliographystyle|bibliography)\b/
+
+/**
+ * A section's text: the document's body, without the title it printed (the frame's is the paper's), without
+ * the lines that print a bibliography (`back`: Root's back part prints it once, after every space), and no
+ * blank lines around it.
+ */
+export function sectionText(body: string): { text: string; titled: boolean; back: string[] } {
   let titled = false
+  const back: string[] = []
   const lines = body.split('\n').filter((line) => {
+    if (PRINTS_BIBLIOGRAPHY.test(line)) {
+      back.push(line.trim())
+      return false
+    }
     if (line.trim() !== '\\maketitle') return true
     titled = true
     return false
   })
   while (lines.length && !lines[0]!.trim()) lines.shift()
   while (lines.length && !lines.at(-1)!.trim()) lines.pop()
-  return { text: `${lines.join('\n')}\n`, titled }
+  return { text: `${lines.join('\n')}\n`, titled, back }
 }
 
 /** The epics' papers in the flat folder, by name: each a folder holding `main.tex`. */
@@ -197,6 +209,9 @@ export function moveIntoTree(project: string, at: TreeAt): Moved {
   const preambles: { from: string; lines: string[] }[] = []
   const entries: TreeCopy[] = []
   let titled = false
+  /* Root's back part: each paper's bibliography lines, once, and the first paper that had them. */
+  const back: string[] = []
+  let backFrom = ''
   for (const one of placed) {
     const key = one.space.join('/')
     const where = key ? one.space.join('/') : 'Root'
@@ -226,6 +241,8 @@ export function moveIntoTree(project: string, at: TreeAt): Moved {
     preambles.push({ from: one.epic, lines: preambleLines(preamble) })
     const section = sectionText(body)
     titled ||= section.titled
+    for (const line of section.back) if (!back.includes(line)) back.push(line)
+    if (section.back.length && !backFrom) backFrom = `${one.epic}/${MAIN}`
     entries.push({ from: `${one.epic}/${MAIN}`, text: section.text, to: { space: one.space, path: SECTION } })
     /* Everything else of the folder beside it, as it was. A dot-entry is a repository's or an editor's, not the paper's. */
     for (const name of names) if (name !== MAIN && !name.startsWith('.')) entries.push({ from: `${one.epic}/${name}`, to: { space: one.space, path: name } })
@@ -238,6 +255,9 @@ export function moveIntoTree(project: string, at: TreeAt): Moved {
   const { frame, settle } = mergedFrame(preambles, titled, more)
   /* `from` names a file the frame was made of, for `moved.json`: the first paper's `main.tex`. */
   entries.unshift({ from: `${papers[0]!.epic}/${MAIN}`, text: frame, to: { space: [], path: FRAME } })
+  if (back.length && !entries.some((entry) => spaceIdsOf(entry.to.space).length === 0 && entry.to.path === BACK)) {
+    entries.push({ from: backFrom, text: `${back.join('\n')}\n`, to: { space: [], path: BACK } })
+  }
   const done = copyIntoTree(project, ID, entries)
   if (done.outcome === 'refused') return { ...none('refused', done.why) }
   return { outcome: done.outcome === 'moved' ? 'moved' : done.outcome, why: '', papers, settle }

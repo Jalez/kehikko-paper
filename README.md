@@ -83,6 +83,12 @@ section with the `import` package's `\import{<folder>/}{section}` under its
 space's heading. Narrowed to a space, the same driver holds only that space's
 subtree, built as a part of its own. Nothing is written into the project.
 
+A space's `section.tex` is its front part, read before its sub-spaces; its
+optional `back.tex` is its back part, read after all of them — one rule at
+every depth (`rollUp`), so Root's `back.tex` is where a bibliography goes, and
+the move puts the papers' bibliography lines there. The page re-reads only
+for writes under a `modules/paper/` folder (`writesPaper`).
+
 Viewing a space narrows the page to its section and every section under it
 (`filesOfSpace`, `spaceNarrowed`); Root shows the whole paper. The door's
 reading tools take `space` (a path of ids, `[]` for Root) and narrow the same

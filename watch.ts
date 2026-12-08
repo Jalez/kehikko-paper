@@ -7,7 +7,7 @@ import { changesOf } from './doors.ts'
 import { gitDirOf } from './git.ts'
 import { onTouched } from './news.ts'
 import { vouched } from './stale.ts'
-import { isEpic, paperRoot } from './store.ts'
+import { isEpic, paperAt, writesPaper } from './store.ts'
 
 /**
  * `GET /api/watch?project=…&epic=…`: one long-lived answer (server-sent events) that says when
@@ -145,10 +145,12 @@ function groupFor(project: string, epic: string): Group {
     stamped: null,
     stop: () => {},
   }
-  const dir = paperRoot(epic, project)
-  if (dir) {
+  const at = paperAt(epic, project)
+  const dir = at?.dir ?? null
+  if (at && dir) {
     try {
-      group.watchers.push(watchFiles(dir, { recursive: true }, () => soon(group)))
+      /* Only the paper's own writes: on the tree its root is `.kehikot/`, where every module writes. */
+      group.watchers.push(watchFiles(dir, { recursive: true }, (_event, name) => writesPaper(at.layout, name ? String(name) : null) && soon(group)))
     } catch {
       /* A folder that cannot be watched: the page still asks after its own writes and as the stream reopens. */
     }

@@ -11,7 +11,9 @@ import { commitPaper } from '../git.ts'
 import { spaceNarrowed } from '../src/focus.ts'
 import { packageSaid } from '../src/lib/files.ts'
 import { filesOfSpace } from '../src/lib/tree-paper.ts'
-import { PROJECT_PAPER, readPaper, startPaper } from '../store.ts'
+import { driverText } from '../compile/tree.ts'
+import { moveIntoTree } from '../move.ts'
+import { PROJECT_PAPER, paperAt, readPaper, startPaper, writesPaper } from '../store.ts'
 import { knowTree } from '../tree.ts'
 
 /**
@@ -140,5 +142,71 @@ describe('saving the one paper to git', () => {
     expect(made.at).toBe('committed')
     const files = git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n').sort()
     expect(files).toEqual(['.kehikot/modules/paper/frame.tex', '.kehikot/spaces/auth/modules/paper/section.tex'])
+  })
+})
+
+describe('front and back parts', () => {
+  test('a space’s back part comes after its sub-spaces, at every depth, Root included', () => {
+    const p = onTree('backs')
+    put(join(paperOf(p, []), 'frame.tex'), '\\documentclass{article}\n\\begin{document}\n\\end{document}\n')
+    put(join(paperOf(p, []), 'section.tex'), 'Root front.\n')
+    put(join(paperOf(p, []), 'back.tex'), '\\printbibliography\n')
+    put(join(paperOf(p, ['auth']), 'section.tex'), 'Auth front.\n')
+    put(join(paperOf(p, ['auth']), 'back.tex'), 'Auth back.\n')
+    put(join(paperOf(p, ['auth', 'login', 'otp']), 'section.tex'), 'Codes.\n')
+    put(join(paperOf(p, ['billing']), 'section.tex'), 'Billing.\n')
+    const files = readPaper(PROJECT_PAPER, p)!.files
+    expect(files).toEqual([
+      'modules/paper/frame.tex',
+      'modules/paper/section.tex',
+      'spaces/auth/modules/paper/section.tex',
+      'spaces/auth/spaces/login/spaces/otp/modules/paper/section.tex',
+      'spaces/auth/modules/paper/back.tex',
+      'spaces/billing/modules/paper/section.tex',
+      'modules/paper/back.tex',
+    ])
+    const driver = driverText(paperAt(PROJECT_PAPER, p)!.layout)
+    expect(driver.indexOf('{spaces/auth/modules/paper/}{back}')).toBeGreaterThan(driver.indexOf('{spaces/auth/spaces/login/spaces/otp/modules/paper/}{section}'))
+    expect(driver.indexOf('{modules/paper/}{back}')).toBeGreaterThan(driver.indexOf('{spaces/billing/modules/paper/}{section}'))
+    /* A back part belongs to its space: narrowing to Auth keeps Auth's, and not Root's. */
+    expect(filesOfSpace(files, ['auth'])).toContain('spaces/auth/modules/paper/back.tex')
+    expect(filesOfSpace(files, ['auth'])).not.toContain('modules/paper/back.tex')
+  })
+
+  test('the move puts the papers’ bibliography lines in Root’s back part, once', () => {
+    const p = onTree('moving-backs')
+    const paper = (epic: string, body: string) => put(join(p, '.kehikot', 'paper', epic, 'main.tex'), `\\documentclass{article}\n\\usepackage{biblatex}\n\\begin{document}\n${body}\n\\end{document}\n`)
+    paper('auth', 'Auth.\n\\printbibliography')
+    paper('billing', 'Billing.\n\\printbibliography')
+    expect(moveIntoTree(p, { tree: TREE, holds: [{ epic: 'auth', path: ['auth'] }, { epic: 'billing', path: ['billing'] }] } as never).outcome).toBe('moved')
+    expect(readFileSync(join(paperOf(p, []), 'back.tex'), 'utf8')).toBe('\\printbibliography\n')
+    expect(readFileSync(join(paperOf(p, ['auth']), 'section.tex'), 'utf8')).not.toContain('printbibliography')
+  })
+})
+
+describe('the page reloads for the paper’s own writes', () => {
+  test('on the tree only under modules/paper/ at any depth; an epic’s folder, any write', () => {
+    const layout = paperAt(PROJECT_PAPER, project)!.layout
+    expect(writesPaper(layout, 'modules/paper/frame.tex')).toBe(true)
+    expect(writesPaper(layout, 'spaces/auth/spaces/login/modules/paper/fig/a.png')).toBe(true)
+    expect(writesPaper(layout, 'modules/notes/notes.json')).toBe(false)
+    expect(writesPaper(layout, 'spaces/auth/modules/slides/deck.md')).toBe(false)
+    expect(writesPaper(layout, 'host/spaces.json')).toBe(false)
+    expect(writesPaper({ frame: 'main.tex', frameBase: '', sections: [], folders: [''] }, 'anything.tex')).toBe(true)
+  })
+})
+
+describe('starting from a folder on the tree', () => {
+  test('copies it into the space’s section folder, its main.tex split into the frame and the section', () => {
+    const p = onTree('from-folder')
+    const template = join(home, 'venue')
+    put(join(template, 'main.tex'), '\\documentclass{book}\n\\usepackage{graphicx}\n\\begin{document}\nVenue words.\n\\end{document}\n')
+    put(join(template, 'figures', 'logo.txt'), 'logo')
+    const started = startPaper(PROJECT_PAPER, p, { folder: template }, ['billing'])
+    expect(started.ok).toBe(true)
+    expect(readFileSync(join(paperOf(p, []), 'frame.tex'), 'utf8')).toContain('\\usepackage{graphicx}')
+    expect(readFileSync(join(paperOf(p, ['billing']), 'section.tex'), 'utf8')).toBe('Venue words.\n')
+    expect(readFileSync(join(paperOf(p, ['billing']), 'figures', 'logo.txt'), 'utf8')).toBe('logo')
+    expect(existsSync(join(paperOf(p, ['billing']), 'main.tex'))).toBe(false)
   })
 })
