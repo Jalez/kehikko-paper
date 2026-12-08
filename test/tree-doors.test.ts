@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -6,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { DOCUMENT_PROPOSALS, documentRoot, type SpaceNode } from 'kehikot-module-protocol'
 
 import { answerAt as answer, MANIFEST } from '../doors.ts'
+import { commitPaper } from '../git.ts'
 import { spaceNarrowed } from '../src/focus.ts'
 import { packageSaid } from '../src/lib/files.ts'
 import { filesOfSpace } from '../src/lib/tree-paper.ts'
@@ -123,5 +125,20 @@ describe('the one descriptor', () => {
     expect(documentRoot(descriptor, 'any-epic', [])).toBe('.kehikot')
     expect(descriptor.main).toBe('modules/paper/frame.tex')
     expect(existsSync(join(project, documentRoot(descriptor, 'any-epic', []), descriptor.main))).toBe(true)
+  })
+})
+
+describe('saving the one paper to git', () => {
+  test('commits the paper’s folders and none of the other modules’ files beside them', () => {
+    const repo = onTree('committing')
+    const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8' })
+    git('init', '-q')
+    put(join(paperOf(repo, []), 'frame.tex'), '\\documentclass{article}\n\\begin{document}\n\\end{document}\n')
+    put(join(paperOf(repo, ['auth']), 'section.tex'), 'Auth.\n')
+    put(join(repo, '.kehikot', 'modules', 'notes', 'notes.json'), '{}\n')
+    const made = commitPaper(join(repo, '.kehikot'), 'Paper', '', ['modules/paper', 'spaces/auth/modules/paper'])
+    expect(made.at).toBe('committed')
+    const files = git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n').sort()
+    expect(files).toEqual(['.kehikot/modules/paper/frame.tex', '.kehikot/spaces/auth/modules/paper/section.tex'])
   })
 })

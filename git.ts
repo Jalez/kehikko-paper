@@ -669,15 +669,15 @@ export function unstageFile(dir: string, view: GitView, file: string): boolean {
 }
 
 /** What committing the paper's STAGED files would carry; `clean` when nothing is staged under it. */
-export function standingStaged(dir: string): Standing {
+export function standingStaged(dir: string, scope: readonly string[] = ['.']): Standing {
   const repo = repoOf(dir)
   if (!repo) return { at: 'nogit' }
   const no = refusal(dir, repo.root)
   if (no) return { at: 'refused', why: no }
   const hasHead = runRaw(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']).ok
   const changed = hasHead
-    ? runRaw(dir, ['diff', '--cached', '--name-only', '--relative', '-z', '--', '.'])
-    : runRaw(dir, ['ls-files', '-z', '--', '.'])
+    ? runRaw(dir, ['diff', '--cached', '--name-only', '--relative', '-z', '--', ...scope])
+    : runRaw(dir, ['ls-files', '-z', '--', ...scope])
   if (!changed.ok) return { at: 'refused', why: `git could not say what is staged here: ${firstLine(changed.err)}` }
   const files = changed.out.toString('utf8').split('\0').filter(Boolean)
   return files.length ? { at: 'ready', files } : { at: 'clean' }
@@ -694,9 +694,9 @@ export function standingStaged(dir: string): Standing {
  * is not committed. The real index is untouched; its paper entries equal the
  * new HEAD's afterwards.
  */
-export function commitStaged(dir: string | null, subject: string, body: string): Committed {
+export function commitStaged(dir: string | null, subject: string, body: string, scope: readonly string[] = ['.']): Committed {
   if (!dir) return { at: 'nogit' }
-  const where = standingStaged(dir)
+  const where = standingStaged(dir, scope)
   if (where.at !== 'ready') return where
   const gitPath = runRaw(dir, ['rev-parse', '--absolute-git-dir'])
   if (!gitPath.ok) return { at: 'nogit' }
@@ -713,12 +713,12 @@ export function commitStaged(dir: string | null, subject: string, body: string):
     const hasHead = runRaw(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']).ok
     const base = runRaw(dir, hasHead ? ['read-tree', 'HEAD'] : ['read-tree', '--empty'], { env })
     if (!base.ok) return { at: 'refused', why: `git could not prepare the commit: ${firstLine(base.err)}` }
-    const mine = runRaw(dir, ['ls-files', '-z', '--', '.'], { env })
+    const mine = runRaw(dir, ['ls-files', '-z', '--', ...scope], { env })
     const names = mine.out.toString('utf8').split('\0').filter(Boolean)
     if (names.length) {
       runRaw(dir, ['update-index', '--force-remove', '-z', '--stdin'], { env, input: `${names.join('\0')}\0` })
     }
-    const staged = runRaw(dir, ['ls-files', '-s', '-z', '--full-name', '--', '.'])
+    const staged = runRaw(dir, ['ls-files', '-s', '-z', '--full-name', '--', ...scope])
     const entries = staged.out.toString('utf8')
     if (entries) {
       const put = runRaw(dir, ['update-index', '-z', '--add', '--index-info'], { env, input: entries })

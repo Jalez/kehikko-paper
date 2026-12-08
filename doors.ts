@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { PLACE_PARAM, PLACE_TOKEN, doorContext, doorSpaceOf, spaceArgument } from 'kehikot-module-protocol'
 import { DOOR_PROJECT_SAYS, establishBuild, mintTicket, refuseTicket, resolveDoorProject, type Reply as DoorReply } from 'kehikot-module-protocol/serve'
+import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 import { commitPaper, commitStaged, saveMessage, standing, standingStaged, type Committed, type Standing } from './git.ts'
@@ -73,6 +74,7 @@ import {
   PROJECT_PAPER,
   filesOfSpace,
   packageSaid,
+  paperAt,
   paperKey,
   filesOf,
   hashOf,
@@ -776,6 +778,17 @@ function proposeChecked(args: Record<string, unknown>, project: string, epic: st
   if (group) lines.push(`Group "${group}": the reader answers every suggestion in the group together.`)
   lines.push(...filedCheck(project, epic, filed.proposal.id))
   return lines.join('\n')
+}
+
+/**
+ * What git is asked about for a paper: its own folders that are there, relative to its root — on the tree,
+ * each space's paper folder and none of the other modules' files beside them. Undefined for a paper that is
+ * the whole of its folder (an epic's), whose folder is the scope.
+ */
+function scopeOf(epic: string, project: string | null): string[] | undefined {
+  const at = paperAt(epic, project)
+  const folders = at ? at.layout.folders.filter((folder) => folder && existsSync(join(at.dir, folder))) : []
+  return folders.length ? folders : undefined
 }
 
 /**
@@ -1544,7 +1557,7 @@ export function uncommittedAnswer(project: string | null, epic: string): Record<
   const gitBacked = ctx !== null && isGitBacked(ctx)
   return {
     ok: true,
-    standing: gitBacked ? standingStaged(dir) : standing(dir),
+    standing: gitBacked ? standingStaged(dir, scopeOf(epic, project) ?? ['.']) : standing(dir, scopeOf(epic, project)),
     /* What "changed since the last commit" is measured by: what was accepted
        (staged) where the paper is tracked in git, the working files otherwise. */
     measuredBy: gitBacked ? 'staged' : 'files',
@@ -2470,7 +2483,9 @@ export function answerAt(
     const ctx = ctxOf(project, epic)
     const staged = ctx !== null && isGitBacked(ctx)
     const waiting = ctx ? reviewOf(ctx).changes.length : 0
-    const where = staged ? standingStaged(dir) : standing(dir)
+    /* The paper's own folders and nothing else of the folder it is in: on the tree that is `.kehikot/`. */
+    const scope = scopeOf(epic, project)
+    const where = staged ? standingStaged(dir, scope ?? ['.']) : standing(dir, scope)
     if (where.at === 'nogit') {
       return ok({
         ok: true,
@@ -2489,7 +2504,7 @@ export function answerAt(
     const message = saveMessage(epic, where.files)
     const reasons = acceptedBody(project, epic)
     const body = [message.body, reasons].filter(Boolean).join('\n\n')
-    const made = staged ? commitStaged(dir, message.subject, body) : commitPaper(dir, message.subject, body)
+    const made = staged ? commitStaged(dir, message.subject, body, scope ?? ['.']) : commitPaper(dir, message.subject, body, scope)
     if (made.at === 'committed') markCommitted(project, epic)
     const left = staged && waiting
       ? ` ${waiting} change${waiting === 1 ? ' is' : 's are'} still waiting for review and stay${waiting === 1 ? 's' : ''} uncommitted.`
