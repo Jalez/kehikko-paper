@@ -30,6 +30,7 @@ import { MAX_EDIT_BYTES, bytesOf } from './latex/edit.ts'
 import { plainText, spanOf } from './latex/parse.ts'
 import { changeSaid, lostBetween, type Lost } from './latex/kept.ts'
 import { passageOf, propose, refile, runsTogether, standsIn, withRanges } from './latex/propose.ts'
+import { piecesOf } from './latex/whole.ts'
 import { LOOK_AGAIN, allSeen, outOfDateBecause, relatedTo } from './latex/seen.ts'
 import { ID, MANIFEST, VERSION } from './manifest.ts'
 import { onProjectLeft, vouched } from './stale.ts'
@@ -583,6 +584,41 @@ function notRevised(lost: Lost, earlier: { find: string; replace: string }, chan
   ].join('\n')
 }
 
+/**
+ * `propose_edit { text }`: the whole file as the agent suggests it, filed as the places that differ
+ * (`piecesOf`, `latex/whole.ts`), each through the same path a find and replace takes. Every place is
+ * checked before anything is filed, and only then are the filer's own pending suggestions on that file
+ * (in that group, or in none) withdrawn: the new text is their revision, and a revision made of the
+ * whole file cannot lose what it leaves alone.
+ */
+const MAX_WHOLE = 5_000_000
+function proposeWhole(args: Record<string, unknown>, project: string, epic: string, file: string, source: string): string {
+  const text = args.text as string
+  if (text.length > MAX_WHOLE) return `That file is longer than ${MAX_WHOLE.toLocaleString('en')} characters. Edit the .tex directly with your own file tools: Paper shows every changed passage for review.`
+  if (text.includes('\0')) return 'That text holds a NUL byte, which a .tex file does not.'
+  if (!str(args.why, MAX_WHY)) return 'A suggestion has to say why, in a sentence. The reader sees it beside the change.'
+  if (!source.length) return `${file} is empty, so there is nothing to quote: give find and replace for a file that has text, or write it directly.`
+  const pieces = piecesOf(source, text)
+  for (const piece of pieces) {
+    const worked = propose(source, piece.find, piece.replace)
+    if ('why' in worked) return `Nothing was filed: one place could not be measured (${worked.why})`
+    if (piece.find.length > MAX_TEXT || piece.replace.length > MAX_TEXT) {
+      return `Nothing was filed: one place is longer than ${MAX_TEXT.toLocaleString('en')} characters. Edit the .tex directly with your own file tools; Paper shows it for review.`
+    }
+  }
+  const filer = str(args.agent, 60) || 'an agent'
+  const group = str(args.group, 60)
+  const earlier = pendingFor(project, epic).filter((p) => p.file === file && p.by === filer && (group ? p.group === group : !p.group))
+  for (const one of earlier) settle(project, epic, one.id, 'withdrawn')
+  const replaced = earlier.length ? ` It replaces your ${earlier.length === 1 ? 'pending suggestion' : `${earlier.length} pending suggestions`} on ${file} (${earlier.map((p) => p.id).join(', ')}), now withdrawn.` : ''
+  if (!pieces.length) return `That text is ${file} as it is: nothing differs, so nothing was filed.${replaced}`
+  const each = pieces.map((piece) => TOOLS.propose_edit!.run({ ...args, text: undefined, find: piece.find, replace: piece.replace }))
+  return [
+    `Paper compared your text with ${file} as it is: ${pieces.length === 1 ? 'one place differs' : `${pieces.length} places differ`}, each filed below${group ? ` in group "${group}"` : ', each answered on its own'}.${replaced}`,
+    ...each,
+  ].join('\n\n')
+}
+
 const TOOLS: Record<string, { description: string; schema: object; run: ToolCall }> = {
   list_papers: {
     description:
@@ -789,7 +825,11 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       + 'told beside Accept whether it compiles. The answer says so only when it is known already; list_proposals '
       + 'says it once it is (compiles: …): revise one that does not. '
       + 'When the person has answered all your suggestions on a file, your session is sent one summary of what '
-      + 'they decided, with their reasons, rather than a message per decision.',
+      + 'they decided, with their reasons, rather than a message per decision. '
+      + 'Instead of find and replace you may send text: the WHOLE file as you suggest it. Paper compares it with the '
+      + 'file as it is and files each place that differs as its own suggestion (with group, as one group), every '
+      + 'removed word shown; what you leave as it is cannot be lost. To revise, send the whole file again: it '
+      + 'replaces your pending suggestions on that file (same agent name, same group or none).',
     schema: {
       type: 'object',
       properties: {
@@ -798,6 +838,10 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         file: { type: 'string', description: 'e.g. main.tex or chapters/wire.tex. Defaults to main.tex.' },
         find: { type: 'string', description: 'The exact text to replace. Must appear exactly once in that file.' },
         replace: { type: 'string', description: 'What goes there, for the whole of find: repeat what stays. Empty deletes it.' },
+        text: {
+          type: 'string',
+          description: 'Instead of find and replace: the whole file as you suggest it, as read_source shows it with your changes made. Paper files what differs.',
+        },
         deletes: DELETES_ARG,
         why: { type: 'string', description: 'One sentence the reader sees beside the change, saying why.' },
         agent: {
@@ -816,7 +860,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
             + 'lives in one file.',
         },
       },
-      required: ['project', 'epic', 'find', 'replace', 'why'],
+      required: ['project', 'epic', 'why'],
     },
     run(args) {
       const epic = str(args.epic, MAX_SLUG)
@@ -836,6 +880,14 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
          proposal that can never be applied — the door would answer it as
          staleness, which is a true sentence about the wrong problem. */
       if (!was) return `This program could not measure ${file}, so a suggestion about it could not be filed.`
+
+      /* The whole file as the agent suggests it (#90): Paper finds what differs and files each place. */
+      if (typeof args.text === 'string') {
+        if (typeof args.find === 'string' || typeof args.replace === 'string') {
+          return 'Give either text, the whole file as you suggest it, or find and replace, not both.'
+        }
+        return proposeWhole(args, named.project, epic, file, source)
+      }
 
       /* Not trimmed. `str` trims, and a proposal about text ending in a space —
          which is most of them, because prose is words separated by spaces — has
@@ -987,7 +1039,8 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       + 'shown as changed: start from the stored find and replace, which list_proposals prints in full, and send the '
       + 'whole passage. A revision that would delete text of the paper your suggestion so far keeps is refused, '
       + 'naming that text, unless you pass deletes: true. The answer shows the resulting change. The reader sees it marked as revised. Refused, with the reason, if it was '
-      + 'already accepted, rejected or withdrawn, or the token is not its own. This cannot accept anything.',
+      + 'already accepted, rejected or withdrawn, or the token is not its own. This cannot accept anything. '
+      + 'Simpler and safer for anything but a reworded reason: propose_edit with text, the whole file as you now suggest it.',
     schema: {
       type: 'object',
       properties: {

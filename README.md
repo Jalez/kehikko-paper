@@ -1084,7 +1084,13 @@ the files.
 ## A change an agent suggests
 
 `propose_edit { project, epic, file?, find, replace, why, group?, agent? }` names
-the text to replace and what replaces it. The suggestion is kept on this
+the text to replace and what replaces it. `propose_edit { project, epic, file?, text, why, group?, agent? }`
+(2.28.0, #90) sends instead the whole file as the agent suggests it: Paper compares it with the
+file as it is and files each place that differs as a suggestion of its own (with `group`, one
+group), so every removed word is in a place and each is accepted or declined where it sits. Sending
+the file again is the revision: it withdraws the filer's own pending suggestions on that file (same
+`agent`, same group or none) and files what differs now, so a revision cannot lose what it leaves
+alone. The places are worked out by `latex/whole.ts`, from two texts only. The suggestion is kept on this
 machine (it survives a restart) and drawn **in the source, where it sits**, as
 what differs: the words that leave and the words that come, together (the
 document itself is not changed). The agent's reason is beside it. The result is text: `Filed as <id>.`

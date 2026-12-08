@@ -26,7 +26,8 @@ export interface Block {
 /** Above this many line pairs the table costs more than the nuance is worth: one block, between the shared front and back. */
 const MAX_CELLS = 4_000_000
 
-function lines(text: string): { starts: number[]; keys: string[] } {
+/** A text cut into its lines (each with its line break) and where each starts; the last start is its length. */
+export function lines(text: string): { starts: number[]; keys: string[] } {
   const starts: number[] = []
   const keys: string[] = []
   let at = 0
