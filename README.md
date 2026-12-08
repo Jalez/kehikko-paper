@@ -83,6 +83,17 @@ section with the `import` package's `\import{<folder>/}{section}` under its
 space's heading. Narrowed to a space, the same driver holds only that space's
 subtree, built as a part of its own. Nothing is written into the project.
 
+Viewing a space narrows the page to its section and every section under it
+(`filesOfSpace`, `spaceNarrowed`); Root shows the whole paper. The door's
+reading tools take `space` (a path of ids, `[]` for Root) and narrow the same
+way; `epic` is not needed. Starting a paper in a space starts that space's
+section (and Root's frame, when there is none yet). A suggestion or a file
+that loads a package in a section is told it belongs in the frame
+(`packageSaid`). The part → chapter mapping is retired on the tree: a part is
+a space, and its section is its own. The `document.proposals` descriptor is
+ONE, at Root: `root: '{space}'` filled with `[]` is `.kehikot`, `main` is
+`modules/paper/frame.tex`, and a reader narrows by the files' folders.
+
 The first time Paper sees such a project, each epic's paper is moved in once
 (`move.ts`): to the space that holds its epic now (Root for an epic no longer
 in the tree), its `main.tex`'s document becoming that space's `section.tex` and

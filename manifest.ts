@@ -1,4 +1,4 @@
-import { DOCUMENT_PROPOSALS, KEHIKOT_DIR, MANIFEST_KIND, MODULE_FOLDERS, PROTOCOL, SERVICE_EPIC, manifestSchema, moduleFolder, type Manifest } from 'kehikot-module-protocol'
+import { DOCUMENT_PROPOSALS, MANIFEST_KIND, MODULE_FOLDERS, PROTOCOL, SERVICE_SPACE, TREE_MODULES, manifestSchema, moduleFolder, type Manifest } from 'kehikot-module-protocol'
 import pkg from './package.json'
 /* This module's introduction (protocol 2.57.0): slides the host shows in its introduction dialog. Also
    read as a file from the repository, so a person can watch it before the module runs or is installed. */
@@ -399,8 +399,11 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   services: {
     [DOCUMENT_PROPOSALS]: {
       name: 'Paper',
-      root: `${KEHIKOT_DIR}/${moduleFolder(ID)}/${SERVICE_EPIC}`,
-      main: 'main.tex',
+      /* ONE descriptor, at Root: on the tree of spaces the project has one paper, whose files are named from
+         `.kehikot/` (Root's folder, `{space}` filled with `[]`), its frame first. A reader narrows it to a
+         space by the files' folders (`spaceOfKehikotPath`), never by a folder per epic. */
+      root: SERVICE_SPACE,
+      main: `${TREE_MODULES}/${moduleFolder(ID)}/frame.tex`,
       tools: { sections: 'list_sections', source: 'read_source', propose: 'propose_edit', proposals: 'list_proposals' },
     },
     /* The folder under `.kehikot/` this module is the only writer of (protocol 2.85.0), so a module

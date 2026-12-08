@@ -17,9 +17,9 @@ describe('document.proposals', () => {
     expect(manifestSchema.parse(MANIFEST).services?.[DOCUMENT_PROPOSALS]).toBeTruthy()
   })
 
-  test('its folder is the one this module keeps papers in', () => {
-    expect(documentRoot(descriptor!, 'my-epic')).toBe('.kehikot/paper/my-epic')
-    expect(descriptor!.main).toBe('main.tex')
+  test('one descriptor, at Root: the one paper’s files are named from .kehikot/, its frame first', () => {
+    expect(documentRoot(descriptor!, 'my-epic', [])).toBe('.kehikot')
+    expect(descriptor!.main).toBe('modules/paper/frame.tex')
   })
 
   test('every tool it names is on the door', async () => {
@@ -40,11 +40,11 @@ describe('module.folders', () => {
     expect(owned.get('paper')?.name).toBe('Paper')
   })
 
-  test('document.proposals is unchanged beside it', () => {
+  test('document.proposals is beside it, one for the project', () => {
     expect(MANIFEST.services?.[DOCUMENT_PROPOSALS]).toEqual({
       name: 'Paper',
-      root: '.kehikot/paper/{epic}',
-      main: 'main.tex',
+      root: '{space}',
+      main: 'modules/paper/frame.tex',
       tools: { sections: 'list_sections', source: 'read_source', propose: 'propose_edit', proposals: 'list_proposals' },
     })
   })

@@ -19,8 +19,9 @@ import { ChangesPane, newMemory, type AnswerHow, type PaneControl } from './chan
 import { apiUrl, json, standingAs, standingIn } from './api.ts'
 import { CompilerOffer } from './compiler-offer.tsx'
 import { SourceColumn, type ColumnRegion } from './editor/source-column.tsx'
+import { packageSaid } from './lib/files.ts'
 import { keepDraft, type Editor, type EditorControl } from './editor/source-editor.tsx'
-import { MAIN_FILE, fileAfterTicks, fileOnOpening, filesShown, heldBy, inProject, narrowed, noPage, pageOfSheet, pagesDrawn, pagesOfSheets, partOf, tabsOf, ticksOf } from './focus.ts'
+import { MAIN_FILE, fileAfterTicks, fileOnOpening, filesShown, heldBy, inProject, narrowed, spaceNarrowed, noPage, pageOfSheet, pagesDrawn, pagesOfSheets, partOf, tabsOf, ticksOf } from './focus.ts'
 import { HeaderFallback } from './header-fallback.tsx'
 import { footerItems } from './footer.ts'
 import { headerOf } from './header.ts'
@@ -219,10 +220,11 @@ export function Workspace({
   const ticked = useFocus({ parts: wire.parts, epic: paper.epic, projectPath: wire.projectPath })
   const parts = ticked.parts
   const pdf = build?.pdf ?? null
+  /* Parts picked narrow the paper; on the tree of spaces, the space the canvas is on does (its subtree), the same way. */
   const focus = useMemo(
-    () => narrowed(ticked, paper, pdf, file),
+    () => narrowed(ticked, paper, pdf, file) ?? spaceNarrowed(wire.space ?? [], paper, pdf, file),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ticked, paper.epic, paper.files, paper.others, paper.pulls, pdf?.id, file],
+    [ticked, paper.epic, paper.files, paper.others, paper.pulls, pdf?.id, file, (wire.space ?? []).join('/')],
   )
   const focusRef = useRef(focus)
   focusRef.current = focus
@@ -1594,6 +1596,8 @@ export function Workspace({
     file: name,
     text: source.docs.get(name)?.text ?? null,
     heading: partsOfFile(parts, inProject(paper.epic, name), paper.epic, wire.projectPath)[0]?.heading || null,
+    /* A section that loads a package: said where the file is, since only the preamble can. */
+    warns: packageSaid(paper, name, '', source.docs.get(name)?.text ?? ''),
   }))
   /* The others are read once the file in hand has arrived, so the first paint
      is the one it was; each is a buffer like any other from then on. */

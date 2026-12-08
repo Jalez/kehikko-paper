@@ -1,4 +1,5 @@
-import { projectKey, sameParts, type EpicPart, type Goto, type Passage } from 'kehikot-module-protocol'
+import { projectKey, sameParts, spaceIdsOf, storageOf, type EpicPart, type Goto, type Passage, type SpaceLike } from 'kehikot-module-protocol'
+import { PROJECT_PAPER } from './lib/tree-paper.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useHost, type KeptCodec } from 'kehikot-module-protocol/client/react'
@@ -164,6 +165,7 @@ export const LOADING_PAPER = 'Loading the paper…'
 
 /** One empty list, so that "no parts" is the same value every time it is said. */
 const NO_PARTS: readonly EpicPart[] = []
+const NO_SPACE: readonly string[] = []
 
 
 function asStanding(value: unknown): Standing | null {
@@ -221,6 +223,8 @@ export function usePaper(framed: boolean) {
   const askAgain = useCallback(() => setNudge((n) => n + 1), [])
   /** The open epic's parts, as the host last said them. `[]` from a host that has none to say, and when nothing frames this page. */
   const [parts, setParts] = useState<readonly EpicPart[]>(NO_PARTS)
+  /** The space the canvas is on, on the tree of spaces: ids, root first; `[]` for Root and off the tree. */
+  const [space, setSpace] = useState<readonly string[]>(NO_SPACE)
   /** The host's context says this page is not shown: its container folded, or the canvas on "All epics". */
   const [hostHides, setHostHides] = useState(false)
 
@@ -292,9 +296,17 @@ export function usePaper(framed: boolean) {
       parts?: readonly EpicPart[]
       containers?: readonly { module: string; folded?: boolean }[]
       scope?: string
+      storage?: unknown
+      space?: unknown
     },
     greeting: boolean,
   ) => {
+    /* On the tree of spaces the project has one paper, whichever space the canvas is on; the space is which
+       part of it is on show (`spaceNarrowed`). Root, `[]`, shows all of it. */
+    const onTree = storageOf(context) === 'tree'
+    const here = onTree ? spaceIdsOf(context.space as SpaceLike | null | undefined) : []
+    setSpace((was) => (was.join('/') === here.join('/') ? was : here))
+    const epicOf = onTree ? PROJECT_PAPER : context.epic
     /* Before the early returns below: folding is news even when the epic is not. */
     setHostHides(hiddenBy(context))
     /* Before anything is remembered or looked up: what the place the host kept is compared by. */
@@ -317,15 +329,15 @@ export function usePaper(framed: boolean) {
     standingInRef.current = project
     if (relocated) standIn(project)
 
-    if (!relocated && context.epic === standingOn.current) return
-    standingOn.current = context.epic
+    if (!relocated && epicOf === standingOn.current) return
+    standingOn.current = epicOf
 
-    if (context.epic === null) {
+    if (epicOf === null) {
       setSight(project === null ? { at: 'no-project', why: '' } : { at: 'no-epic' })
       setSaid('')
       return
     }
-    void look(context.epic)
+    void look(epicOf)
   }
 
   /**
@@ -386,7 +398,8 @@ export function usePaper(framed: boolean) {
   const start = useCallback(async (epic: string, from?: StartFrom): Promise<string | null> => {
     if (standingIn() === null) return 'No project is open.'
     try {
-      const body = await post('/api/paper', { epic }, from ?? {})
+      /* On the tree, the section started is the space the canvas is on. */
+      const body = await post('/api/paper', { epic }, { ...(from ?? {}), space })
       if (body.ok === true && body.paper) {
         setSight({ at: 'reading', paper: body.paper as Paper })
         setSaid('')
@@ -396,7 +409,7 @@ export function usePaper(framed: boolean) {
     } catch (e) {
       return `A paper for ${epic} could not be started: ${(e as Error).message}`
     }
-  }, [])
+  }, [space])
 
   const showing = useRef<Paper | null>(null)
   showing.current = sight.at === 'reading' ? sight.paper : null
@@ -677,6 +690,8 @@ export function usePaper(framed: boolean) {
       /** Hand a web address to the canvas (`address.open`), for the module there that shows pages. Null when nothing took it. */
       openAddress: host.openAddress,
       parts,
+      /** The space the canvas is on, on the tree of spaces; `[]` for Root and off the tree. */
+      space,
       goto,
       /** Where the workspace puts what takes a header press, and how it declares the items (`kehikot.header`). */
       press,
@@ -711,7 +726,7 @@ export function usePaper(framed: boolean) {
       askAgain,
       again,
     }),
-    [sight, where, host.projectPath, host.epic, said, resize, point, pointed, request, host.openAddress, parts, keep, show, start, setPaper, disk, proposals, facts, review, refreshProposals, heardFor, epicOnScreen, answerOne, acceptAll, busy, saving, save, askAgain, again, header, footer, drawsFooter, activity, hostDraws, answers],
+    [sight, where, host.projectPath, host.epic, said, resize, point, pointed, request, host.openAddress, parts, space, keep, show, start, setPaper, disk, proposals, facts, review, refreshProposals, heardFor, epicOnScreen, answerOne, acceptAll, busy, saving, save, askAgain, again, header, footer, drawsFooter, activity, hostDraws, answers],
   )
 }
 

@@ -15,14 +15,15 @@ import {
 import { basename, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path'
 
 import { KEHIKOT_DIR, flatten, kehikotDir, moduleDir, moduleFolder, rooted } from 'kehikot-module-protocol'
-import { projectOnTree } from 'kehikot-module-protocol/serve'
+import { ensureModuleDir, projectOnTree } from 'kehikot-module-protocol/serve'
 
 import { NO_BIBLIOGRAPHY, bibFilesNamed, parseBib, resolveCite, type Bibliography } from './latex/bib.ts'
 import { onBoundary } from './latex/edit.ts'
 import { buildLabelIndex, mapSegments, resolveRef } from './latex/labels.ts'
 import { findMacros, parseLatex, plainText, type Block, type Macro, type ParsedDocument } from './latex/parse.ts'
 import { ID } from './manifest.ts'
-import { filesOf } from './src/lib/files.ts'
+import { filesOf, packageSaid } from './src/lib/files.ts'
+import { PROJECT_PAPER, filesOfSpace } from './src/lib/tree-paper.ts'
 import { templateById, titleFor, type TemplateFile } from './templates.ts'
 import { treeOf } from './tree.ts'
 
@@ -213,11 +214,7 @@ export const FRAME = 'frame.tex'
 /** A space's own text on the tree, in its own folder. */
 export const SECTION = 'section.tex'
 
-/**
- * The one paper of a project on the tree of spaces answers to this name on the wire, wherever in the tree
- * the person is: there is one, and which part of it is on show is the space, not the name.
- */
-export const PROJECT_PAPER = 'project'
+export { PROJECT_PAPER, filesOfSpace }
 
 /**
  * The name a paper is asked for by, as the paper answers to it: on the tree the project's one paper,
@@ -417,7 +414,8 @@ export type Started = { ok: true; dir: string } | { ok: false; why: string }
  */
 export type StartFrom = { template: string } | { folder: string }
 
-export function startPaper(epic: string, project: string | null, from?: StartFrom): Started {
+export function startPaper(epic: string, project: string | null, from?: StartFrom, space: readonly string[] = []): Started {
+  if (project !== null && projectOnTree(project)) return startSection(project, space, from)
   const dir = whereItWouldGo(epic, project)
   if (dir === null) return { ok: false, why: 'There is nowhere to start a paper: no project is open.' }
   if (existsSync(dir)) return { ok: false, why: `There is already something at ${dir}.` }
@@ -477,6 +475,55 @@ export function startPaper(epic: string, project: string | null, from?: StartFro
   } catch (error) {
     return { ok: false, why: `That folder could not be made: ${(error as Error).message}` }
   }
+}
+
+/**
+ * Start a space's section of the project's one paper, on the tree of spaces: the space's own text,
+ * `section.tex`, in its own folder, with what the starting point brings beside it — and, when Root's folder
+ * has no frame yet, the frame made from the starting point's preamble. The same at every depth, Root
+ * included. Refuses, touching nothing, when the space already has a section; never makes a space's folder
+ * (`ensureModuleDir`: a space the host has not made is refused). A starting point's preamble is used only
+ * for a frame that is not there yet: a section cannot load a package.
+ */
+function startSection(project: string, space: readonly string[], from?: StartFrom): Started {
+  let files: TemplateFile[]
+  if (from && 'template' in from) {
+    const template = templateById(from.template)
+    if (!template) return { ok: false, why: `There is no built-in template called “${from.template}”.` }
+    files = template.files(titleFor(basename(project)))
+  } else if (from && 'folder' in from) {
+    return { ok: false, why: 'On the tree of spaces a section is started from a template or as plain text; copy a folder\'s files into the space\'s folder yourself.' }
+  } else {
+    files = [{ path: MAIN, text: ['\\documentclass{article}', '', `\\title{${basename(project)}}`, '', '\\begin{document}', '', '\\maketitle', '', '\\end{document}', ''].join('\n') }]
+  }
+  let dir: string
+  let rootDir: string
+  try {
+    dir = ensureModuleDir(project, ID, [...space]) as string
+    rootDir = ensureModuleDir(project, ID, []) as string
+  } catch (error) {
+    return { ok: false, why: `${(error as Error).message} Nothing was started.` }
+  }
+  if (existsSync(join(dir, SECTION))) return { ok: false, why: `This space already has its section, ${join(dir, SECTION)}.` }
+  const main = files.find((file) => file.path === MAIN)?.text ?? ''
+  const split = main.indexOf('\\begin{document}')
+  const preamble = split === -1 ? main : main.slice(0, split)
+  const body = split === -1 ? '' : main.slice(split + '\\begin{document}'.length).replace(/\\end\{document\}[\s\S]*$/, '')
+  const titled = /^\s*\\maketitle\s*$/m.test(body)
+  const write = (at: string, path: string, text: string): void => {
+    if (isAbsolute(path) || path.split('/').some((part) => part === '..' || part === '')) return
+    mkdirSync(dirname(join(at, path)), { recursive: true })
+    const to = confine(at, path)
+    if (to && !existsSync(to)) writeFileSync(to, text, 'utf8')
+  }
+  try {
+    if (!existsSync(join(rootDir, FRAME))) write(rootDir, FRAME, `${preamble.trimEnd()}\n\n\\begin{document}\n${titled ? '\n\\maketitle\n' : ''}\n\\end{document}\n`)
+    write(dir, SECTION, `${body.replace(/^\s*\\maketitle\s*$/m, '').trim()}\n`)
+    for (const file of files) if (file.path !== MAIN) write(dir, file.path, file.text)
+  } catch (error) {
+    return { ok: false, why: `That section could not be started: ${(error as Error).message}` }
+  }
+  return { ok: true, dir }
 }
 
 /** How much of somebody's folder is copied. A venue's template is a dozen files; a home directory is not a template. */
@@ -772,7 +819,7 @@ function real(path: string): string | null {
   }
 }
 
-export { filesOf }
+export { filesOf, packageSaid }
 
 export const MAIN = 'main.tex'
 
@@ -915,6 +962,7 @@ export interface Paper {
    */
   clashes?: string[]
 }
+
 
 /** The first line of the block in a frame that lists the preamble lines to settle; written by the move (`move.ts`). */
 export const CLASHES_BEGIN = '% Kehikot: these preamble lines clashed when the papers were moved into one. Settle each, then delete this block.'

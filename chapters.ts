@@ -4,7 +4,10 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { dirname, relative } from 'node:path'
 
 import { ID } from './manifest.ts'
-import { PAPERS_AT, confine, isEpic, readPaper, type Paper } from './store.ts'
+import { PAPERS_AT, PROJECT_PAPER, confine, isEpic, readPaper, type Paper } from './store.ts'
+
+/** Why a part is no chapter on the tree of spaces. */
+export const ON_THE_TREE = 'On the tree of spaces a part is a space, and its own text is its section of the one paper, under a heading its depth gives: there is no chapter to choose.'
 
 /**
  * Which chapter of an epic's paper is which part's: this module's own record.
@@ -90,7 +93,8 @@ export function chaptersIn(raw: unknown, paper: Pick<Paper, 'files'>): Chapters 
  * an epic it does not list are all null.
  */
 export function readChapters(project: string | null, epic: string): Chapters | null {
-  if (!isEpic(epic)) return null
+  /* Retired on the tree of spaces: there each space's section is its own part of the one paper, at the heading level its depth gives. */
+  if (!isEpic(epic) || epic === PROJECT_PAPER) return null
   const path = recordAt(project)
   const kept = path === null ? null : whole(path)
   const epics = kept?.epics
@@ -145,6 +149,7 @@ export type ChaptersSet = { ok: true; chapters: Chapters; published: boolean } |
  */
 export function setChapters(project: string | null, epic: string, asked: unknown): ChaptersSet {
   if (!isEpic(epic)) return { ok: false, why: 'That is not an epic name.' }
+  if (epic === PROJECT_PAPER) return { ok: false, why: ON_THE_TREE }
   const paper = readPaper(epic, project)
   const path = recordAt(project)
   if (project === null || !paper || path === null) return { ok: false, why: 'There is no paper for that epic in this project.' }
