@@ -20,10 +20,7 @@ export function cacheRoot(
   home: string = homedir(),
 ): string {
   if (env.KEHIKOT_PAPER_BUILD_DIR) return env.KEHIKOT_PAPER_BUILD_DIR
-  // kehikot-storage: allow the user's cache directory (macOS), for builds a compile makes again; never project data
   if (platform === 'darwin') return join(home, 'Library', 'Caches', 'Kehikot', 'paper')
-  // kehikot-storage: allow the user's cache directory (Windows), for builds a compile makes again; never project data
   if (platform === 'win32') return join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'Kehikot', 'Cache', 'paper')
-  // kehikot-storage: allow the user's cache directory (XDG), for builds a compile makes again; never project data
   return join(env.XDG_CACHE_HOME || join(home, '.cache'), 'kehikot', 'paper')
 }
