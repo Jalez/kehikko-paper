@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { PLACE_PARAM, PLACE_TOKEN, doorContext } from 'kehikot-module-protocol'
+import { PLACE_PARAM, PLACE_TOKEN, doorContext, doorSpaceOf, spaceArgument } from 'kehikot-module-protocol'
 import { DOOR_PROJECT_SAYS, establishBuild, mintTicket, refuseTicket, resolveDoorProject, type Reply as DoorReply } from 'kehikot-module-protocol/serve'
+import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 import { commitPaper, commitStaged, saveMessage, standing, standingStaged, type Committed, type Standing } from './git.ts'
@@ -71,6 +72,10 @@ import {
   MAIN,
   PAPERS_AT,
   PROJECT_PAPER,
+  filesOfSpace,
+  packageSaid,
+  paperAt,
+  paperKey,
   filesOf,
   hashOf,
   hashesOf,
@@ -88,10 +93,12 @@ import {
   writeFile,
   writeRange,
   writeRanges,
+  type Paper,
+  type PlacedBlock,
   type StartFrom,
 } from './store.ts'
 import { templateList } from './templates.ts'
-import { learnTree } from './tree.ts'
+import { learnTree, treeOf } from './tree.ts'
 
 /**
  * Every door this app answers on that is not the page itself.
@@ -622,6 +629,178 @@ function proposeWhole(args: Record<string, unknown>, project: string, epic: stri
   ].join('\n\n')
 }
 
+/** `propose_edit` once its file is known and read: the suggestion checked and filed, or why not. */
+function proposeChecked(args: Record<string, unknown>, project: string, epic: string, file: string, source: string, paper: Paper): string {
+  const was = paper.hashes[file]
+  /* Unreachable while `readSource` and `readPaper` agree about which files
+     a paper has, and checked because the alternative to a hash is a
+     proposal that can never be applied — the door would answer it as
+     staleness, which is a true sentence about the wrong problem. */
+  if (!was) return `This program could not measure ${file}, so a suggestion about it could not be filed.`
+
+  /* The whole file as the agent suggests it (#90): Paper finds what differs and files each place. */
+  if (typeof args.text === 'string') {
+    if (typeof args.find === 'string' || typeof args.replace === 'string') {
+      return 'Give either text, the whole file as you suggest it, or find and replace, not both.'
+    }
+    return proposeWhole(args, project, epic, file, source)
+  }
+
+  /* Not trimmed. `str` trims, and a proposal about text ending in a space —
+     which is most of them, because prose is words separated by spaces — has
+     to name that space or it names something else. This is the one place in
+     this file where the caller's whitespace is load-bearing. */
+  const find = typeof args.find === 'string' ? args.find : ''
+  const replace = typeof args.replace === 'string' ? args.replace : ''
+  /* Said plainly rather than clipped: a clipped quote is a different quote. */
+  if (find.length > MAX_TEXT || replace.length > MAX_TEXT) {
+    return (
+      `That text is longer than ${MAX_TEXT.toLocaleString('en')} characters, which is as much as one suggestion carries. `
+      + 'Edit the .tex directly with your own file tools: Paper shows every changed passage to the author for '
+      + 'review, and explain_change attaches your reason to it.'
+    )
+  }
+  const why = str(args.why, MAX_WHY)
+  if (!why) return 'A suggestion has to say why, in a sentence. The reader sees it beside the change.'
+
+  /* No fence on WHAT the text is, and there used to be one: anything
+     holding a LaTeX special character was refused, because a suggestion
+     was drawn into rendered prose and a change to `\autocite{jones}` had
+     nowhere to be drawn. It is drawn as a diff of the source now, so the
+     person sees exactly the bytes that would change. What remains is the
+     one thing no `.tex` holds. */
+  if (find.includes('\0') || replace.includes('\0')) return 'That text holds a NUL byte, which a .tex file does not.'
+
+  const worked = propose(source, find, replace)
+  if ('why' in worked) return worked.why
+
+  const group = str(args.group, 60)
+  const first = source.indexOf(find)
+  const window = { from: bytesOf(source.slice(0, first)), to: bytesOf(source.slice(0, first + find.length)) }
+  const touching = overlaps(project, epic, { file, from: worked.from, to: worked.to, window, find }, (p) => {
+    /* Where the other suggestion's quoted passage sits in the file now. */
+    if (!p.asked) return null
+    const at = source.indexOf(p.asked.find)
+    return at === -1 ? null : { from: bytesOf(source.slice(0, at)), to: bytesOf(source.slice(0, at + p.asked.find.length)) }
+  })
+  if (group) {
+    const mates = pendingFor(project, epic).filter((p) => p.group === group)
+    if (mates.some((p) => p.file !== file)) {
+      return `Group "${group}" already has a suggestion in another file. A group lives in one file, so it can be applied in one atomic write.`
+    }
+    const clash = touching.find((t) => t.conflict && mates.some((p) => p.id === t.id))
+    if (clash) {
+      return `That change covers the same words as ${clash.id}, which is in group "${group}", so the group could never apply as a whole. Revise that one instead.`
+    }
+    const run = runsTogether([...mates.map((p) => ({ ...p, passage: passageOf(p) })), { ...worked, passage: window }])
+    if (run) return runTogetherSaid(group, run)
+  }
+  const issued = mintToken()
+  const filer = str(args.agent, 60) || 'an agent'
+
+  /* One passage, one review item. The same filer saying it again about
+     words it already has pending is revising that suggestion, whether or
+     not it has the tool for it: an agent whose tool list was fixed before
+     revise_edit existed only has this one. "Same filer" is the name given
+     in `agent`, and with none the anonymous family — this door sees no
+     session, so that is the finest identity it has. A suggestion in a
+     group is not folded into. */
+  const own = touching.flatMap((t) => {
+    const p = proposalById(project, epic, t.id)
+    return p && p.by === filer && !p.group && !group && (t.conflict || p.asked?.find === find) ? [p] : []
+  })
+  if (own.length) {
+    const [lead, ...extra] = own
+    /* Said again with less: what its own pending versions leave in the paper stays there, unless it says
+       otherwise. Other words in the place of words are what saying it again is for, and go through. */
+    const lost = lostByFolding(source, was, own, { find, replace, first })
+    if (lost && (lost.shrinks || lost.braces) && !meansDeletes(args.deletes)) {
+      return notRevised(lost, lead!.asked ?? { find: lead!.was_text, replace: lead!.text }, changeSaid(file, source, find, replace))
+    }
+    const revised = reviseByFiler(
+      project,
+      epic,
+      lead!.id,
+      { from: worked.from, to: worked.to, text: worked.text, was_text: worked.was_text, was, why, asked: { find, replace } },
+      issued.hash,
+    )
+    if (revised) {
+      measured(revised, source)
+      rememberFiler(revised.id, askingPlace)
+      /* Others of its own over the same words are what this one supersedes. */
+      for (const one of extra) settle(project, epic, one.id, 'withdrawn')
+      const compiles = filedCheck(project, epic, revised.id)
+      return [
+        `Revised ${revised.id} (was pending): your new suggestion touched words your earlier one already covered, so it replaced that one `
+          + `instead of standing beside it (revision ${revised.revisions}). Same filer: ${filer === 'an agent' ? 'no agent name given, so every caller without one counts as one filer' : `agent "${filer}"`}.`,
+        ...(lost ? [`It also deletes text your earlier version left in place${lostSaid(lost)}.`] : []),
+        changeSaid(file, source, find, replace),
+        `Revision token: ${issued.token}`,
+        'Keep that token. The earlier one still works as well. Nothing is written until the person accepts it.',
+        ...compiles,
+      ].join('\n')
+    }
+  }
+
+  const filed = keep(project, epic, {
+    file,
+    from: worked.from,
+    to: worked.to,
+    text: worked.text,
+    was_text: worked.was_text,
+    was,
+    why,
+    by: filer,
+    /* Kept so the suggestion can be measured again if the file changes
+       under it before anybody answers — see `refile`. */
+    asked: { find, replace },
+    tokenHash: issued.hash,
+    ...(group ? { group } : {}),
+  })
+  if (!filed.ok) return filed.why
+  measured(filed.proposal, source)
+  rememberFiler(filed.proposal.id, askingPlace)
+  const lines = [
+    `Filed as ${filed.proposal.id}. It is shown in the source where it sits, and nothing is written until the `
+      + 'person accepts it. Nothing on this door can accept it for them.',
+    `Revision token: ${issued.token}`,
+    'Keep that token. revise_edit and withdraw_edit need it, it is shown nowhere else and cannot be recovered. '
+      + 'To change this suggestion while it is pending, revise it rather than filing a second one.',
+  ]
+  for (const t of touching) {
+    lines.push(
+      t.conflict
+        ? `Overlaps ${t.id}: it covers some of the same words, so only one of the two can apply — accepting one drops the other. Both are pending; nothing was superseded. If ${t.id} is yours, revise_edit it instead.`
+        : `Shares a passage with ${t.id}: you quoted overlapping text, but the two change different words, so both are pending. Once one is accepted the other applies only where its whole quote is still in the file once; otherwise it is kept as out of date. If you meant this to replace ${t.id}, revise_edit it instead.`,
+    )
+  }
+  lines.splice(1, 0, changeSaid(file, source, find, replace))
+  if (group) lines.push(`Group "${group}": the reader answers every suggestion in the group together.`)
+  lines.push(...filedCheck(project, epic, filed.proposal.id))
+  return lines.join('\n')
+}
+
+/**
+ * What git is asked about for a paper: its own folders that are there, relative to its root — on the tree,
+ * each space's paper folder and none of the other modules' files beside them. Undefined for a paper that is
+ * the whole of its folder (an epic's), whose folder is the scope.
+ */
+function scopeOf(epic: string, project: string | null): string[] | undefined {
+  const at = paperAt(epic, project)
+  const folders = at ? at.layout.folders.filter((folder) => folder && existsSync(join(at.dir, folder))) : []
+  return folders.length ? folders : undefined
+}
+
+/**
+ * The blocks of a paper a call is about: on the tree of spaces, those of the space it names and every space
+ * under it (`filesOfSpace`; `answer` resolved `space` to ids); Root, or a paper of an epic, all of them.
+ */
+function inSpace(paper: { blocks: readonly PlacedBlock[]; files: readonly string[] }, space: unknown): readonly PlacedBlock[] {
+  if (!Array.isArray(space) || !space.length) return paper.blocks
+  const files = new Set(filesOfSpace(paper.files, space as string[]))
+  return paper.blocks.filter((block) => files.has(block.file))
+}
+
 const TOOLS: Record<string, { description: string; schema: object; run: ToolCall }> = {
   list_papers: {
     description:
@@ -647,8 +826,8 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       'read_source before editing.',
     schema: {
       type: 'object',
-      properties: { project: PROJECT_ARG, epic: { type: 'string', description: 'e.g. modes-are-modules' } },
-      required: ['project', 'epic'],
+      properties: { project: PROJECT_ARG, epic: { type: 'string', description: 'e.g. modes-are-modules. Not needed on the tree of spaces, where the project has one paper.' }, ...spaceArgument },
+      required: ['project'],
     },
     run(args) {
       const epic = str(args.epic, MAX_SLUG)
@@ -661,7 +840,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         return known ? `no paper for "${epic}" there. Known: ${known}` : noPaper(epic, named.project)
       }
       const lines: string[] = [`# ${paper.title ?? paper.epic}`, '']
-      for (const block of paper.blocks) {
+      for (const block of inSpace(paper, args.space)) {
         if (block.kind === 'heading') {
           lines.push('', `${'#'.repeat(Math.min(6, block.level + 1))} ${text(block.segments)}`, '')
         } else if (block.kind === 'paragraph') {
@@ -703,8 +882,8 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       'Link to a section by path and title — the title survives edits that move the bytes.',
     schema: {
       type: 'object',
-      properties: { project: PROJECT_ARG, epic: { type: 'string', description: 'e.g. modes-are-modules' } },
-      required: ['project', 'epic'],
+      properties: { project: PROJECT_ARG, epic: { type: 'string', description: 'e.g. modes-are-modules. Not needed on the tree of spaces, where the project has one paper.' }, ...spaceArgument },
+      required: ['project'],
     },
     run(args) {
       const epic = str(args.epic, MAX_SLUG)
@@ -716,7 +895,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         const known = listPapers(named.project).map((p) => p.epic).join(', ')
         return known ? `no paper for "${epic}" there. Known: ${known}` : noPaper(epic, named.project)
       }
-      const sections = paper.blocks.flatMap((block) => {
+      const sections = inSpace(paper, args.space).flatMap((block) => {
         if (block.kind !== 'heading') return []
         const { from, to } = spanOf(paper.blocks, block)
         return [{ path: relative(named.project, join(paper.dir, block.file)), title: text(block.segments), level: block.level, from, to }]
@@ -738,7 +917,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         epic: { type: 'string' },
         file: { type: 'string', description: 'e.g. main.tex or chapters/wire.tex. Defaults to main.tex.' },
       },
-      required: ['project', 'epic'],
+      required: ['project'],
     },
     run(args) {
       const epic = str(args.epic, MAX_SLUG)
@@ -747,7 +926,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       if ('error' in named) return named.error
       const paper = readPaper(epic, named.project)
       if (!paper) return noPaper(epic, named.project)
-      const file = str(args.file, MAX_PATH) || 'main.tex'
+      const file = str(args.file, MAX_PATH) || paper.files[0] || MAIN
       const source = readSource(epic, file, named.project)
       if (source === null) {
         return `"${epic}" does not name a file called "${file}". It is made of: ${filesOf(paper).join(', ')}`
@@ -863,7 +1042,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
             + 'lives in one file.',
         },
       },
-      required: ['project', 'epic', 'why'],
+      required: ['project', 'why'],
     },
     run(args) {
       const epic = str(args.epic, MAX_SLUG)
@@ -872,158 +1051,15 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
       if ('error' in named) return named.error
       const paper = readPaper(epic, named.project)
       if (!paper) return noPaper(epic, named.project)
-      const file = str(args.file, MAX_PATH) || MAIN
+      const file = str(args.file, MAX_PATH) || paper.files[0] || MAIN
       const source = readSource(epic, file, named.project)
       if (source === null) {
         return `"${epic}" does not name a file called "${file}". It is made of: ${filesOf(paper).join(', ')}`
       }
-      const was = paper.hashes[file]
-      /* Unreachable while `readSource` and `readPaper` agree about which files
-         a paper has, and checked because the alternative to a hash is a
-         proposal that can never be applied — the door would answer it as
-         staleness, which is a true sentence about the wrong problem. */
-      if (!was) return `This program could not measure ${file}, so a suggestion about it could not be filed.`
-
-      /* The whole file as the agent suggests it (#90): Paper finds what differs and files each place. */
-      if (typeof args.text === 'string') {
-        if (typeof args.find === 'string' || typeof args.replace === 'string') {
-          return 'Give either text, the whole file as you suggest it, or find and replace, not both.'
-        }
-        return proposeWhole(args, named.project, epic, file, source)
-      }
-
-      /* Not trimmed. `str` trims, and a proposal about text ending in a space —
-         which is most of them, because prose is words separated by spaces — has
-         to name that space or it names something else. This is the one place in
-         this file where the caller's whitespace is load-bearing. */
-      const find = typeof args.find === 'string' ? args.find : ''
-      const replace = typeof args.replace === 'string' ? args.replace : ''
-      /* Said plainly rather than clipped: a clipped quote is a different quote. */
-      if (find.length > MAX_TEXT || replace.length > MAX_TEXT) {
-        return (
-          `That text is longer than ${MAX_TEXT.toLocaleString('en')} characters, which is as much as one suggestion carries. `
-          + 'Edit the .tex directly with your own file tools: Paper shows every changed passage to the author for '
-          + 'review, and explain_change attaches your reason to it.'
-        )
-      }
-      const why = str(args.why, MAX_WHY)
-      if (!why) return 'A suggestion has to say why, in a sentence. The reader sees it beside the change.'
-
-      /* No fence on WHAT the text is, and there used to be one: anything
-         holding a LaTeX special character was refused, because a suggestion
-         was drawn into rendered prose and a change to `\autocite{jones}` had
-         nowhere to be drawn. It is drawn as a diff of the source now, so the
-         person sees exactly the bytes that would change. What remains is the
-         one thing no `.tex` holds. */
-      if (find.includes('\0') || replace.includes('\0')) return 'That text holds a NUL byte, which a .tex file does not.'
-
-      const worked = propose(source, find, replace)
-      if ('why' in worked) return worked.why
-
-      const group = str(args.group, 60)
-      const first = source.indexOf(find)
-      const window = { from: bytesOf(source.slice(0, first)), to: bytesOf(source.slice(0, first + find.length)) }
-      const touching = overlaps(named.project, epic, { file, from: worked.from, to: worked.to, window, find }, (p) => {
-        /* Where the other suggestion's quoted passage sits in the file now. */
-        if (!p.asked) return null
-        const at = source.indexOf(p.asked.find)
-        return at === -1 ? null : { from: bytesOf(source.slice(0, at)), to: bytesOf(source.slice(0, at + p.asked.find.length)) }
-      })
-      if (group) {
-        const mates = pendingFor(named.project, epic).filter((p) => p.group === group)
-        if (mates.some((p) => p.file !== file)) {
-          return `Group "${group}" already has a suggestion in another file. A group lives in one file, so it can be applied in one atomic write.`
-        }
-        const clash = touching.find((t) => t.conflict && mates.some((p) => p.id === t.id))
-        if (clash) {
-          return `That change covers the same words as ${clash.id}, which is in group "${group}", so the group could never apply as a whole. Revise that one instead.`
-        }
-        const run = runsTogether([...mates.map((p) => ({ ...p, passage: passageOf(p) })), { ...worked, passage: window }])
-        if (run) return runTogetherSaid(group, run)
-      }
-      const issued = mintToken()
-      const filer = str(args.agent, 60) || 'an agent'
-
-      /* One passage, one review item. The same filer saying it again about
-         words it already has pending is revising that suggestion, whether or
-         not it has the tool for it: an agent whose tool list was fixed before
-         revise_edit existed only has this one. "Same filer" is the name given
-         in `agent`, and with none the anonymous family — this door sees no
-         session, so that is the finest identity it has. A suggestion in a
-         group is not folded into. */
-      const own = touching.flatMap((t) => {
-        const p = proposalById(named.project, epic, t.id)
-        return p && p.by === filer && !p.group && !group && (t.conflict || p.asked?.find === find) ? [p] : []
-      })
-      if (own.length) {
-        const [lead, ...extra] = own
-        /* Said again with less: what its own pending versions leave in the paper stays there, unless it says
-           otherwise. Other words in the place of words are what saying it again is for, and go through. */
-        const lost = lostByFolding(source, was, own, { find, replace, first })
-        if (lost && (lost.shrinks || lost.braces) && !meansDeletes(args.deletes)) {
-          return notRevised(lost, lead!.asked ?? { find: lead!.was_text, replace: lead!.text }, changeSaid(file, source, find, replace))
-        }
-        const revised = reviseByFiler(
-          named.project,
-          epic,
-          lead!.id,
-          { from: worked.from, to: worked.to, text: worked.text, was_text: worked.was_text, was, why, asked: { find, replace } },
-          issued.hash,
-        )
-        if (revised) {
-          measured(revised, source)
-          rememberFiler(revised.id, askingPlace)
-          /* Others of its own over the same words are what this one supersedes. */
-          for (const one of extra) settle(named.project, epic, one.id, 'withdrawn')
-          const compiles = filedCheck(named.project, epic, revised.id)
-          return [
-            `Revised ${revised.id} (was pending): your new suggestion touched words your earlier one already covered, so it replaced that one `
-              + `instead of standing beside it (revision ${revised.revisions}). Same filer: ${filer === 'an agent' ? 'no agent name given, so every caller without one counts as one filer' : `agent "${filer}"`}.`,
-            ...(lost ? [`It also deletes text your earlier version left in place${lostSaid(lost)}.`] : []),
-            changeSaid(file, source, find, replace),
-            `Revision token: ${issued.token}`,
-            'Keep that token. The earlier one still works as well. Nothing is written until the person accepts it.',
-            ...compiles,
-          ].join('\n')
-        }
-      }
-
-      const filed = keep(named.project, epic, {
-        file,
-        from: worked.from,
-        to: worked.to,
-        text: worked.text,
-        was_text: worked.was_text,
-        was,
-        why,
-        by: filer,
-        /* Kept so the suggestion can be measured again if the file changes
-           under it before anybody answers — see `refile`. */
-        asked: { find, replace },
-        tokenHash: issued.hash,
-        ...(group ? { group } : {}),
-      })
-      if (!filed.ok) return filed.why
-      measured(filed.proposal, source)
-      rememberFiler(filed.proposal.id, askingPlace)
-      const lines = [
-        `Filed as ${filed.proposal.id}. It is shown in the source where it sits, and nothing is written until the `
-          + 'person accepts it. Nothing on this door can accept it for them.',
-        `Revision token: ${issued.token}`,
-        'Keep that token. revise_edit and withdraw_edit need it, it is shown nowhere else and cannot be recovered. '
-          + 'To change this suggestion while it is pending, revise it rather than filing a second one.',
-      ]
-      for (const t of touching) {
-        lines.push(
-          t.conflict
-            ? `Overlaps ${t.id}: it covers some of the same words, so only one of the two can apply — accepting one drops the other. Both are pending; nothing was superseded. If ${t.id} is yours, revise_edit it instead.`
-            : `Shares a passage with ${t.id}: you quoted overlapping text, but the two change different words, so both are pending. Once one is accepted the other applies only where its whole quote is still in the file once; otherwise it is kept as out of date. If you meant this to replace ${t.id}, revise_edit it instead.`,
-        )
-      }
-      lines.splice(1, 0, changeSaid(file, source, find, replace))
-      if (group) lines.push(`Group "${group}": the reader answers every suggestion in the group together.`)
-      lines.push(...filedCheck(named.project, epic, filed.proposal.id))
-      return lines.join('\n')
+      /* A package goes in the preamble: said beside whatever the suggestion comes to. */
+      const loads = packageSaid(paper, file, typeof args.text === 'string' ? source : str(args.find, 1_000_000), typeof args.text === 'string' ? args.text : str(args.replace, 1_000_000))
+      if (loads) return `${proposeChecked(args, named.project, epic, file, source, paper)}\n\n${loads}`
+      return proposeChecked(args, named.project, epic, file, source, paper)
     },
   },
 
@@ -1196,7 +1232,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
     schema: {
       type: 'object',
       properties: { project: PROJECT_ARG, epic: { type: 'string' } },
-      required: ['project', 'epic'],
+      required: ['project'],
     },
     run(args) {
       const epic = str(args.epic, MAX_SLUG)
@@ -1269,7 +1305,7 @@ const TOOLS: Record<string, { description: string; schema: object; run: ToolCall
         id: { type: 'string', description: 'The id list_proposals shows for the change.' },
         why: { type: 'string', description: 'One sentence saying why.' },
       },
-      required: ['project', 'epic', 'id', 'why'],
+      required: ['project', 'id', 'why'],
     },
     run(args) {
       const epic = str(args.epic, MAX_SLUG)
@@ -1521,7 +1557,7 @@ export function uncommittedAnswer(project: string | null, epic: string): Record<
   const gitBacked = ctx !== null && isGitBacked(ctx)
   return {
     ok: true,
-    standing: gitBacked ? standingStaged(dir) : standing(dir),
+    standing: gitBacked ? standingStaged(dir, scopeOf(epic, project) ?? ['.']) : standing(dir, scopeOf(epic, project)),
     /* What "changed since the last commit" is measured by: what was accepted
        (staged) where the paper is tracked in git, the working files otherwise. */
     measuredBy: gitBacked ? 'staged' : 'files',
@@ -1821,7 +1857,9 @@ export function answerAt(
     const template = str(body?.template, 40)
     const folder = str(body?.folder, MAX_PROJECT)
     const from: StartFrom | undefined = template ? { template } : folder ? { folder } : undefined
-    const started = startPaper(epic, project, from)
+    /* On the tree, the space whose section is started: ids, root first; Root when none is said. */
+    const space = Array.isArray(body?.space) ? (body.space as unknown[]).filter((one): one is string => typeof one === 'string').slice(0, 32) : []
+    const started = startPaper(epic, project, from, space)
     if (!started.ok) return bad(started.why, 409)
     return ok({ ok: true, dir: started.dir, paper: readPaper(epic, project) })
   }
@@ -2445,7 +2483,9 @@ export function answerAt(
     const ctx = ctxOf(project, epic)
     const staged = ctx !== null && isGitBacked(ctx)
     const waiting = ctx ? reviewOf(ctx).changes.length : 0
-    const where = staged ? standingStaged(dir) : standing(dir)
+    /* The paper's own folders and nothing else of the folder it is in: on the tree that is `.kehikot/`. */
+    const scope = scopeOf(epic, project)
+    const where = staged ? standingStaged(dir, scope ?? ['.']) : standing(dir, scope)
     if (where.at === 'nogit') {
       return ok({
         ok: true,
@@ -2464,7 +2504,7 @@ export function answerAt(
     const message = saveMessage(epic, where.files)
     const reasons = acceptedBody(project, epic)
     const body = [message.body, reasons].filter(Boolean).join('\n\n')
-    const made = staged ? commitStaged(dir, message.subject, body) : commitPaper(dir, message.subject, body)
+    const made = staged ? commitStaged(dir, message.subject, body, scope ?? ['.']) : commitPaper(dir, message.subject, body, scope)
     if (made.at === 'committed') markCommitted(project, epic)
     const left = staged && waiting
       ? ` ${waiting} change${waiting === 1 ? ' is' : 's are'} still waiting for review and stay${waiting === 1 ? 's' : ''} uncommitted.`
@@ -2809,6 +2849,16 @@ export async function answer(
     vouched(at.path, at.id, at.movedFrom)
     await onTree(at.path)
     delete args.projectPath
+    /* On the tree the project has one paper, whichever epic was said or none (`paperKey`), and the space a
+       call names (`space`, or the older `epic`/`part`; Root when none) is which part of it the call is about. */
+    const tree = treeOf(at.path)
+    if (tree) {
+      const space = doorSpaceOf(args, tree.tree)
+      if (!space.ok) return { status: 200, body: { jsonrpc: '2.0', id: body.id ?? null, result: { content: [{ type: 'text', text: space.why }], isError: true } } }
+      args.space = space.ids
+    }
+    const epic = paperKey(args.epic, at.path)
+    if (epic !== null) args.epic = epic
     const reply = answerAt(method, path, query, { ...body, params: { ...params, arguments: { ...args, project: at.path } } }, ticket)
     if (at.movedFrom) {
       const result = (reply?.body as { result?: { content?: { type: string; text: string }[] } } | null)?.result
@@ -2825,6 +2875,8 @@ export async function answer(
     await onTree(at.path)
     const asked = new URLSearchParams(query)
     asked.set('project', at.path)
+    const epic = paperKey(query.get('epic'), at.path)
+    if (epic !== null) asked.set('epic', epic)
     const reply = await through(asked, body)
     if (at.movedFrom && reply && typeof reply.body === 'object' && reply.body && (reply as { raw?: unknown }).raw === undefined) {
       return { ...reply, body: { ...reply.body, said: DOOR_PROJECT_SAYS.followed(at.movedFrom, at.path) } }

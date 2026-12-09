@@ -41,6 +41,8 @@ export interface ColumnRegion {
   text: string | null
   /** The part this file is the chapter of, when it has one. */
   heading: string | null
+  /** What is wrong with where something in the file is, said on its boundary: a section loading a package. */
+  warns?: string | null
 }
 
 export const LABEL_PX = EMBED_TOP
@@ -368,12 +370,13 @@ export function SourceColumn({
               type="button"
               className={cn('source-boundary', region.file === active && 'source-boundary-active')}
               style={{ height: LABEL_PX }}
-              title={region.heading ? `${region.heading} · ${region.file}` : region.file}
+              title={[region.heading ? `${region.heading} · ${region.file}` : region.file, region.warns].filter(Boolean).join('\n')}
               data-boundary={region.file}
               onClick={() => onLabel(region.file)}
             >
               <span className="min-w-0 truncate font-mono">{region.file}</span>
               {region.heading && <span className="min-w-0 shrink-[3] truncate opacity-70">{region.heading}</span>}
+              {region.warns && <span data-warns className="min-w-0 shrink-[2] truncate text-amber-700 dark:text-amber-400">A package belongs in the preamble</span>}
             </button>
             {here && region.text !== null ? (
               render(region.file)

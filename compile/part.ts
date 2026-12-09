@@ -81,11 +81,18 @@ export function planOf(picked: readonly string[], paper: Pullable, where = 'the 
   const said = (why: string): Plan => ({ cannot: `No page is shown for ${where}: ${why}` })
   if (paper.narrowsItself) return said('main.tex has an \\includeonly of its own, which overrules one given from outside.')
 
-  const included = (file: string) => pulls[file]?.with === 'include' && pulls[file]?.by === MAIN
+  /* A section of the one paper on the tree (`\\import`ed from its own folder) is compiled on its own by a driver
+     holding only the picked sections (`compile/tree.ts`), and is named by its file. */
+  const imported = (file: string) => pulls[file]?.with === 'import'
+  const included = (file: string) => imported(file) || (pulls[file]?.with === 'include' && pulls[file]?.by === MAIN)
   const only: string[] = []
   for (const file of picked) {
     const pull = pulls[file]
     if (!pull) return said(`${file} is the file the whole paper is compiled from, and only a file it pulls in with \\include can be compiled on its own.`)
+    if (imported(file)) {
+      only.push(file)
+      continue
+    }
     if (included(file)) {
       if (!CARRIED.test(pull.as)) return said(`the name of ${file} has a character \\includeonly cannot carry.`)
       only.push(pull.as)

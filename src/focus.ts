@@ -4,6 +4,7 @@ import type { Focus } from 'kehikot-module-protocol/client/react'
 import { planOf, type Plan, type Pullable } from '../compile/part.ts'
 import type { PageSpan } from '../compile/synctex.ts'
 import { filesOf } from './lib/files.ts'
+import { PROJECT_PAPER, filesOfSpace } from './lib/tree-paper.ts'
 
 /**
  * The paper, narrowed to the parts of the epic a person picked out.
@@ -80,12 +81,17 @@ const PAPERS = `${KEHIKOT_DIR}/${moduleFolder('kehikot.paper')}`
 
 /** A file of an epic's paper as a part lists it: relative to the project. */
 export function inProject(epic: string, file: string): string {
-  return `${PAPERS}/${epic}/${file}`
+  return `${folderOf(epic)}/${file}`
+}
+
+/** Where a paper's files are named from, relative to the project: the one paper's are `.kehikot/`'s own names, an epic's are under its folder. */
+function folderOf(epic: string): string {
+  return epic === PROJECT_PAPER ? KEHIKOT_DIR : `${PAPERS}/${epic}`
 }
 
 /** The other way: the paper's own name for a project-relative document, or null for one that is not under this epic's paper. */
 export function inPaper(epic: string, document: string): string | null {
-  const under = `${PAPERS}/${epic}/`
+  const under = `${folderOf(epic)}/`
   return document.startsWith(under) && document.length > under.length ? document.slice(under.length) : null
 }
 
@@ -197,6 +203,20 @@ function named(parts: readonly EpicPart[], epic: string): string[] {
  * in it. It is kept in `shown` whatever is picked, and is in `files` only
  * when a picked part has it.
  */
+/**
+ * The one paper on the tree, narrowed to the space the person is in: its section and every section under
+ * it, with what they name (`filesOfSpace`). Null at Root (`[]`), which shows the whole paper; the page says
+ * Root for a project not on the tree. The same rule at every depth.
+ */
+export function spaceNarrowed(space: readonly string[], paper: NarrowablePaper, pdf: NarrowablePdf | null, open: string | null = null): Narrowed | null {
+  const all = filesOf(paper)
+  if (!space.length) return null
+  const files = filesOfSpace(all, space)
+  const shown = open && !files.includes(open) && all.includes(open) ? [...files, open] : files
+  const pages = pdf ? [...new Set(files.flatMap((file) => (pdf.map[file] ?? []).map((one) => one.page)))].sort((a, b) => a - b) : null
+  return { one: true, files, shown, pages, missing: [], empty: 'Nothing of this space is in the paper yet.' }
+}
+
 export function narrowed(focus: Focus, paper: NarrowablePaper, pdf: NarrowablePdf | null, open: string | null = null): Narrowed | null {
   if (!focus.focused) return null
   const said = focus.narrow(filesOf(paper), (file) => anchorOf(paper, file), { noun: 'page', keep: (file) => file === open })

@@ -1,4 +1,4 @@
-import { LIMITS, partsOfFile, type ActivityItem, type Passage as WirePassage } from 'kehikot-module-protocol'
+import { LIMITS, partsOfFile, spaceOfKehikotPath, type ActivityItem, type Passage as WirePassage } from 'kehikot-module-protocol'
 import { useFocus } from 'kehikot-module-protocol/client/react'
 import type { EditorState } from '@codemirror/state'
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -19,8 +19,10 @@ import { ChangesPane, newMemory, type AnswerHow, type PaneControl } from './chan
 import { apiUrl, json, standingAs, standingIn } from './api.ts'
 import { CompilerOffer } from './compiler-offer.tsx'
 import { SourceColumn, type ColumnRegion } from './editor/source-column.tsx'
+import { packageSaid } from './lib/files.ts'
+import { PROJECT_PAPER } from './lib/tree-paper.ts'
 import { keepDraft, type Editor, type EditorControl } from './editor/source-editor.tsx'
-import { MAIN_FILE, fileAfterTicks, fileOnOpening, filesShown, heldBy, inProject, narrowed, noPage, pageOfSheet, pagesDrawn, pagesOfSheets, partOf, tabsOf, ticksOf } from './focus.ts'
+import { MAIN_FILE, fileAfterTicks, fileOnOpening, filesShown, heldBy, inProject, narrowed, spaceNarrowed, noPage, pageOfSheet, pagesDrawn, pagesOfSheets, partOf, tabsOf, ticksOf } from './focus.ts'
 import { HeaderFallback } from './header-fallback.tsx'
 import { footerItems } from './footer.ts'
 import { headerOf } from './header.ts'
@@ -162,6 +164,9 @@ interface Going {
   stay?: boolean
 }
 
+/** A space's own text on the tree (`SECTION` in `store.ts`, which the page does not import). */
+const SECTION_FILE = 'section.tex'
+
 export function Workspace({
   paper,
   wire,
@@ -219,10 +224,11 @@ export function Workspace({
   const ticked = useFocus({ parts: wire.parts, epic: paper.epic, projectPath: wire.projectPath })
   const parts = ticked.parts
   const pdf = build?.pdf ?? null
+  /* Parts picked narrow the paper; on the tree of spaces, the space the canvas is on does (its subtree), the same way. */
   const focus = useMemo(
-    () => narrowed(ticked, paper, pdf, file),
+    () => narrowed(ticked, paper, pdf, file) ?? spaceNarrowed(wire.space ?? [], paper, pdf, file),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ticked, paper.epic, paper.files, paper.others, paper.pulls, pdf?.id, file],
+    [ticked, paper.epic, paper.files, paper.others, paper.pulls, pdf?.id, file, (wire.space ?? []).join('/')],
   )
   const focusRef = useRef(focus)
   focusRef.current = focus
@@ -421,6 +427,7 @@ export function Workspace({
   }, [build, compiling, compile, paper.epic, paper.hashes, wire.disk, pickedKey])
 
   const [tab, setTab] = useState<Place['tab']>('source')
+  const [starting, setStarting] = useState({ busy: false, said: '' })
   const tabRef = useRef(tab)
   tabRef.current = tab
   const unseen = useRef(false)
@@ -1589,11 +1596,19 @@ export function Workspace({
       return by === undefined || by === MAIN_FILE || !inList.has(by) || one === file || dirtyFiles.includes(one) || waitedOn.has(one)
     })
   })()
+  /* A space on the tree whose own section is not there yet: offered to start, the same at every depth. Root's
+     section is offered too; Root shows the whole paper, so it is offered only when Root has none. */
+  const unstarted = paper.epic === PROJECT_PAPER && wire.space !== undefined && !paper.files.some((file) => {
+    const at = spaceOfKehikotPath(file)
+    return at !== null && at.rest === SECTION_FILE && at.ids.join('/') === (wire.space ?? []).join('/')
+  })
   const columnKey = columnFiles.join('\n')
   const regions: ColumnRegion[] = columnFiles.map((name) => ({
     file: name,
     text: source.docs.get(name)?.text ?? null,
     heading: partsOfFile(parts, inProject(paper.epic, name), paper.epic, wire.projectPath)[0]?.heading || null,
+    /* A section that loads a package: said where the file is, since only the preamble can. */
+    warns: packageSaid(paper, name, '', source.docs.get(name)?.text ?? ''),
   }))
   /* The others are read once the file in hand has arrived, so the first paint
      is the one it was; each is a buffer like any other from then on. */
@@ -2720,6 +2735,23 @@ export function Workspace({
         <p role="alert" className="shrink-0 border-b px-2 py-1 text-[0.72rem] text-(--gone)">
           {source.failure}
         </p>
+      )}
+      {unstarted && (
+        <div role="status" data-unstarted className="bg-muted/60 flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1 text-[0.72rem]">
+          <span className="min-w-0 flex-1">{starting.said || 'This space has no section of the paper yet.'}</span>
+          <Button
+            variant="outline"
+            size="container"
+            disabled={starting.busy}
+            onClick={async () => {
+              setStarting({ busy: true, said: '' })
+              const why = await wire.start(PROJECT_PAPER)
+              setStarting({ busy: false, said: why ?? '' })
+            }}
+          >
+            Start its section
+          </Button>
+        </div>
       )}
 
       <div className="flex min-h-0 flex-1">

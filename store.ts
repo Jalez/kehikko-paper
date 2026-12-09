@@ -14,15 +14,16 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, posix, resolve, sep } from 'node:path'
 
-import { KEHIKOT_DIR, flatten, kehikotDir, moduleDir, moduleFolder, rooted } from 'kehikot-module-protocol'
-import { projectOnTree } from 'kehikot-module-protocol/serve'
+import { KEHIKOT_DIR, flatten, kehikotDir, moduleDir, moduleFolder, rollUp, rooted, spaceOfKehikotPath, type SubtreeNode } from 'kehikot-module-protocol'
+import { ensureModuleDir, projectOnTree } from 'kehikot-module-protocol/serve'
 
 import { NO_BIBLIOGRAPHY, bibFilesNamed, parseBib, resolveCite, type Bibliography } from './latex/bib.ts'
 import { onBoundary } from './latex/edit.ts'
 import { buildLabelIndex, mapSegments, resolveRef } from './latex/labels.ts'
 import { findMacros, parseLatex, plainText, type Block, type Macro, type ParsedDocument } from './latex/parse.ts'
 import { ID } from './manifest.ts'
-import { filesOf } from './src/lib/files.ts'
+import { filesOf, packageSaid } from './src/lib/files.ts'
+import { PROJECT_PAPER, filesOfSpace } from './src/lib/tree-paper.ts'
 import { templateById, titleFor, type TemplateFile } from './templates.ts'
 import { treeOf } from './tree.ts'
 
@@ -199,7 +200,8 @@ export interface Layout {
   frame: string
   /** The folder the frame's own names resolve against, relative to the paper's root: `''` or `modules/paper`. */
   frameBase: string
-  /** The sections after the frame, in reading order: each one's file, its folder, and the heading it is read under. */
+  /** The sections after the frame, in reading order — each space's front part, its sub-spaces', then its back part —
+      each one's file, its folder, and the heading it is read under (a back part has none). */
   sections: { file: string; base: string; heading: { level: number; text: string } | null }[]
   /** Every folder the paper's files may be in, relative to the paper's root. `''` is all of it. */
   folders: string[]
@@ -210,14 +212,12 @@ const ONE_FOLDER: Layout = { frame: 'main.tex', frameBase: '', sections: [], fol
 
 /** Root's frame on the tree: the one preamble. */
 export const FRAME = 'frame.tex'
-/** A space's own text on the tree, in its own folder. */
+/** A space's own text on the tree, in its own folder: its front part, read before its sub-spaces. */
 export const SECTION = 'section.tex'
+/** A space's back part, read after all its sub-spaces: where a bibliography goes. Optional, at every depth. */
+export const BACK = 'back.tex'
 
-/**
- * The one paper of a project on the tree of spaces answers to this name on the wire, wherever in the tree
- * the person is: there is one, and which part of it is on show is the space, not the name.
- */
-export const PROJECT_PAPER = 'project'
+export { PROJECT_PAPER, filesOfSpace }
 
 /**
  * The name a paper is asked for by, as the paper answers to it: on the tree the project's one paper,
@@ -248,16 +248,24 @@ function treePaper(project: string): PaperRoot | null {
   const base = kehikotDir(project)
   const dir = confine(project, KEHIKOT_DIR)
   if (!at || base === null || dir === null) return null
-  const sections: Layout['sections'] = []
-  const folders: string[] = []
-  /* THE walk of the tree, from the protocol's subtree core: Root first, then each space in the tree's order. */
-  for (const { node } of flatten(rooted(at.tree))) {
-    const folder = (moduleDir(project, ID, node.ids) as string).slice(base.length + 1)
-    folders.push(folder)
-    const file = `${folder}/${SECTION}`
-    const level = headingLevel(node.depth)
-    if (confine(dir, file) !== null && existsSync(join(dir, file))) sections.push({ file, base: folder, heading: level === null ? null : { level, text: node.name } })
-  }
+  const folderOf = (node: SubtreeNode): string => (moduleDir(project, ID, node.ids) as string).slice(base.length + 1)
+  const there = (file: string): boolean => confine(dir, file) !== null && existsSync(join(dir, file))
+  /* THE roll-up of the tree, from the protocol's subtree core, one rule at every depth, Root included: a
+     space's front part (`section.tex`, under its heading), then its sub-spaces', then its back part
+     (`back.tex`, where a bibliography goes) after all of them. */
+  const sections = rollUp<Layout['sections'], Layout['sections']>(
+    rooted(at.tree),
+    (node) => {
+      const file = `${folderOf(node)}/${SECTION}`
+      const level = headingLevel(node.depth)
+      return there(file) ? [{ file, base: folderOf(node), heading: level === null ? null : { level, text: node.name } }] : []
+    },
+    (front, children, node) => {
+      const back = `${folderOf(node)}/${BACK}`
+      return [...front, ...children.flat(), ...(there(back) ? [{ file: back, base: folderOf(node), heading: null }] : [])]
+    },
+  )
+  const folders = flatten(rooted(at.tree)).map(({ node }) => folderOf(node))
   const frameBase = folders[0]!
   const frame = `${frameBase}/${FRAME}`
   const framePath = confine(dir, frame)
@@ -417,7 +425,8 @@ export type Started = { ok: true; dir: string } | { ok: false; why: string }
  */
 export type StartFrom = { template: string } | { folder: string }
 
-export function startPaper(epic: string, project: string | null, from?: StartFrom): Started {
+export function startPaper(epic: string, project: string | null, from?: StartFrom, space: readonly string[] = []): Started {
+  if (project !== null && projectOnTree(project)) return startSection(project, space, from)
   const dir = whereItWouldGo(epic, project)
   if (dir === null) return { ok: false, why: 'There is nowhere to start a paper: no project is open.' }
   if (existsSync(dir)) return { ok: false, why: `There is already something at ${dir}.` }
@@ -477,6 +486,75 @@ export function startPaper(epic: string, project: string | null, from?: StartFro
   } catch (error) {
     return { ok: false, why: `That folder could not be made: ${(error as Error).message}` }
   }
+}
+
+/**
+ * Start a space's section of the project's one paper, on the tree of spaces: the space's own text,
+ * `section.tex`, in its own folder, with what the starting point brings beside it — and, when Root's folder
+ * has no frame yet, the frame made from the starting point's preamble. The same at every depth, Root
+ * included. The starting point is a built-in template, a folder (its `main.tex` split the same way, every
+ * other file copied beside the section as it is), or plain text. Refuses, touching nothing, when the space
+ * already has a section; never makes a space's folder (`ensureModuleDir`: a space the host has not made is
+ * refused). A starting point's preamble is used only for a frame that is not there yet: a section cannot
+ * load a package.
+ */
+function startSection(project: string, space: readonly string[], from?: StartFrom): Started {
+  let files: TemplateFile[]
+  /* A folder's files, copied as they are beside the section; its `main.tex` is split like a template's. */
+  let copied: Copyable['entries'] = []
+  if (from && 'template' in from) {
+    const template = templateById(from.template)
+    if (!template) return { ok: false, why: `There is no built-in template called “${from.template}”.` }
+    files = template.files(titleFor(basename(project)))
+  } else if (from && 'folder' in from) {
+    const found = copyable(from.folder)
+    if ('why' in found) return { ok: false, why: found.why }
+    const main = found.entries.find((entry) => entry.to === MAIN)
+    let text = ''
+    try {
+      text = main ? readFileSync(main.from, 'utf8') : ''
+    } catch (error) {
+      return { ok: false, why: `${MAIN} in that folder could not be read: ${(error as Error).message}` }
+    }
+    files = [{ path: MAIN, text }]
+    copied = found.entries.filter((entry) => entry.to !== MAIN && entry.to !== SECTION && entry.to !== BACK)
+  } else {
+    files = [{ path: MAIN, text: ['\\documentclass{article}', '', `\\title{${basename(project)}}`, '', '\\begin{document}', '', '\\maketitle', '', '\\end{document}', ''].join('\n') }]
+  }
+  let dir: string
+  let rootDir: string
+  try {
+    dir = ensureModuleDir(project, ID, [...space]) as string
+    rootDir = ensureModuleDir(project, ID, []) as string
+  } catch (error) {
+    return { ok: false, why: `${(error as Error).message} Nothing was started.` }
+  }
+  if (existsSync(join(dir, SECTION))) return { ok: false, why: `This space already has its section, ${join(dir, SECTION)}.` }
+  const main = files.find((file) => file.path === MAIN)?.text ?? ''
+  const split = main.indexOf('\\begin{document}')
+  const preamble = split === -1 ? main : main.slice(0, split)
+  const body = split === -1 ? '' : main.slice(split + '\\begin{document}'.length).replace(/\\end\{document\}[\s\S]*$/, '')
+  const titled = /^\s*\\maketitle\s*$/m.test(body)
+  const write = (at: string, path: string, text: string): void => {
+    if (isAbsolute(path) || path.split('/').some((part) => part === '..' || part === '')) return
+    mkdirSync(dirname(join(at, path)), { recursive: true })
+    const to = confine(at, path)
+    if (to && !existsSync(to)) writeFileSync(to, text, 'utf8')
+  }
+  try {
+    if (!existsSync(join(rootDir, FRAME))) write(rootDir, FRAME, `${preamble.trimEnd()}\n\n\\begin{document}\n${titled ? '\n\\maketitle\n' : ''}\n\\end{document}\n`)
+    write(dir, SECTION, `${body.replace(/^\s*\\maketitle\s*$/m, '').trim()}\n`)
+    for (const file of files) if (file.path !== MAIN) write(dir, file.path, file.text)
+    for (const entry of copied) {
+      if (isAbsolute(entry.to) || entry.to.split('/').some((part) => part === '..' || part === '')) continue
+      mkdirSync(dirname(join(dir, entry.to)), { recursive: true })
+      const to = confine(dir, entry.to)
+      if (to && !existsSync(to)) copyFileSync(entry.from, to)
+    }
+  } catch (error) {
+    return { ok: false, why: `That section could not be started: ${(error as Error).message}` }
+  }
+  return { ok: true, dir }
 }
 
 /** How much of somebody's folder is copied. A venue's template is a dozen files; a home directory is not a template. */
@@ -636,6 +714,16 @@ export function paperRoot(epic: string, project: string | null): string | null {
   return paperAt(epic, project)?.dir ?? null
 }
 
+/**
+ * Whether a write a watcher saw, at `name` under the paper's root, is the paper's: anything in an epic's own
+ * folder; on the tree, only a file under a `modules/paper/` folder at any depth (`spaceOfKehikotPath`), never
+ * another module's file in `.kehikot/`. A write the watcher could not name counts, since it may be one.
+ */
+export function writesPaper(layout: Layout, name: string | null): boolean {
+  if (layout.frameBase === '' || !name) return true
+  return spaceOfKehikotPath(name)?.module === moduleFolder(ID)
+}
+
 /** The same, with the paper's layout: which files its document is made of. */
 export function paperAt(epic: string, project: string | null): PaperRoot | null {
   const key = paperKey(epic, project)
@@ -772,7 +860,7 @@ function real(path: string): string | null {
   }
 }
 
-export { filesOf }
+export { filesOf, packageSaid }
 
 export const MAIN = 'main.tex'
 
@@ -915,6 +1003,7 @@ export interface Paper {
    */
   clashes?: string[]
 }
+
 
 /** The first line of the block in a frame that lists the preamble lines to settle; written by the move (`move.ts`). */
 export const CLASHES_BEGIN = '% Kehikot: these preamble lines clashed when the papers were moved into one. Settle each, then delete this block.'
