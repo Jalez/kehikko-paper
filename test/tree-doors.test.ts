@@ -133,8 +133,12 @@ describe('the one descriptor', () => {
 describe('saving the one paper to git', () => {
   test('commits the paper’s folders and none of the other modules’ files beside them', () => {
     const repo = onTree('committing')
-    const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8' })
+    const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
     git('init', '-q')
+    // configured in the repository, not `-c`: commitPaper runs its own git and
+    // refuses a guessed identity, and CI has none of its own
+    git('config', 'user.name', 't')
+    git('config', 'user.email', 't@example.invalid')
     put(join(paperOf(repo, []), 'frame.tex'), '\\documentclass{article}\n\\begin{document}\n\\end{document}\n')
     put(join(paperOf(repo, ['auth']), 'section.tex'), 'Auth.\n')
     put(join(repo, '.kehikot', 'modules', 'notes', 'notes.json'), '{}\n')
