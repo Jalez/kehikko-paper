@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { buildDir, buildStatus, compile, forgetBuilds, readPdf, syncForward } from '../compile/build.ts'
+import { buildDir, buildStatus, compile, forgetBuilds, readPdf, setCompileSettle, soiled, syncForward } from '../compile/build.ts'
+import { cacheRoot } from '../compile/cache.ts'
 import { BUILD_HEADER, buildStamp } from 'kehikot-module-protocol'
 import { TICKET_HEADER, doorsFetch } from 'kehikot-module-protocol/serve'
 
@@ -38,6 +39,10 @@ echo "$ALL" >> "$OUT/args"
 /bin/pwd > "$OUT/cwd"
 echo "note: Running TeX ..." >&2
 if /usr/bin/grep -q SLOW "$MAIN"; then /bin/sleep 6; fi
+if /usr/bin/grep -q FATAL "$MAIN"; then
+  echo "! Emergency stop." >&2
+  exit 1
+fi
 if /usr/bin/grep -q BROKEN "$MAIN"; then
   echo "error: main.tex:3: Undefined control sequence" >&2
   echo "error: halted on potentially-recoverable error as specified" >&2
@@ -82,7 +87,7 @@ describe('a compile', () => {
     expect(Buffer.from(readPdf('a-paper', project)!.bytes).toString()).toBe(GOOD)
 
     expect(readdirSync(paper)).toEqual(['main.tex'])
-    expect(buildDir(paper).startsWith(join(realpathSync(tmpdir()), 'kehikot-paper')) || buildDir(paper).startsWith(join(tmpdir(), 'kehikot-paper'))).toBe(true)
+    expect(buildDir(paper).startsWith(cacheRoot())).toBe(true)
     expect(buildDir(paper)).not.toContain(project)
   })
 
@@ -227,5 +232,105 @@ describe('the doors in front of it', () => {
     expect(existsSync(join(buildDir(paper), 'good', 'main.pdf'))).toBe(true)
     expect(existsSync(join(buildDir(paper), 'good', 'meta.json'))).toBe(true)
     expect(existsSync(join(buildDir(paper), 'work'))).toBe(true)
+  })
+})
+
+describe('no change, no write', () => {
+  const work = () => join(buildDir(paper), 'work')
+  const good = () => join(buildDir(paper), 'good')
+  const runs = () => {
+    try {
+      return readFileSync(join(work(), 'args'), 'utf8').trim().split('\n').filter(Boolean).length
+    } catch {
+      return 0
+    }
+  }
+  const old = new Date('2020-01-01T00:00:00Z')
+  /** Every kept file set back in time, so a test can see whether a compile wrote any of them. */
+  const age = () => {
+    for (const name of readdirSync(good())) utimesSync(join(good(), name), old, old)
+  }
+  const stamps = () => Object.fromEntries(readdirSync(good()).map((name) => [name, statSync(join(good(), name)).mtimeMs]))
+
+  test('the same files again run nothing and write nothing', async () => {
+    write(GOOD.replace('Hello.', 'Once.'))
+    await compile('a-paper', project)
+    const before = runs()
+    age()
+    const kept = stamps()
+    const again = (await compile('a-paper', project))!
+    expect(again.last?.ok).toBe(true)
+    expect(runs()).toBe(before)
+    expect(stamps()).toEqual(kept)
+  })
+
+  test('a run whose PDF came out the same leaves the kept PDF where it is', async () => {
+    write(GOOD.replace('Hello.', 'Same PDF.'))
+    await compile('a-paper', project)
+    age()
+    const pdfWas = statSync(join(good(), 'main.pdf')).mtimeMs
+    /* A file beside the text changes what the PDF is made of, and not what this engine prints. */
+    writeFileSync(join(paper, 'figure.txt'), `${Date.now()}`)
+    const before = runs()
+    await compile('a-paper', project)
+    rmSync(join(paper, 'figure.txt'), { force: true })
+    expect(runs()).toBe(before + 1)
+    expect(statSync(join(good(), 'main.pdf')).mtimeMs).toBe(pdfWas)
+  })
+
+  test('the engine’s folder is kept from run to run, and emptied only after a fatal error', async () => {
+    write(GOOD.replace('Hello.', 'First.'))
+    await compile('a-paper', project)
+    writeFileSync(join(work(), 'main.aux'), '\\relax\n')
+    write(GOOD.replace('Hello.', 'Second.'))
+    await compile('a-paper', project)
+    /* What the run before left for this one is still there: `latexmk` reads it and runs only what it must. */
+    expect(existsSync(join(work(), 'main.aux'))).toBe(true)
+
+    write(GOOD.replace('Hello.', 'BROKEN \\nope'))
+    await compile('a-paper', project)
+    expect(existsSync(join(work(), 'main.aux'))).toBe(true)
+
+    write(GOOD.replace('Hello.', 'FATAL'))
+    expect((await compile('a-paper', project))!.last?.ok).toBe(false)
+    write(GOOD.replace('Hello.', 'Third.'))
+    expect((await compile('a-paper', project))!.last?.ok).toBe(true)
+    expect(existsSync(join(work(), 'main.aux'))).toBe(false)
+    expect(runs()).toBe(1)
+  })
+
+  test('what counts as a run that may have cut a file off', () => {
+    expect(soiled(true, '')).toBe(true)
+    expect(soiled(false, '! Emergency stop.')).toBe(true)
+    expect(soiled(false, 'error: ==> Fatal error occurred, no output PDF file produced!')).toBe(true)
+    expect(soiled(false, 'main.tex:3: Undefined control sequence')).toBe(false)
+  })
+
+  test('saves that come one after another are one compile, of the newest text', async () => {
+    setCompileSettle(300)
+    try {
+      write(GOOD.replace('Hello.', 'Typing one.'))
+      const first = compile('a-paper', project)
+      await new Promise((done) => setTimeout(done, 50))
+      const last = GOOD.replace('Hello.', 'Typing two.')
+      write(last)
+      const before = runs()
+      const [a, b] = await Promise.all([first, compile('a-paper', project)])
+      expect(runs()).toBe(before + 1)
+      expect(Buffer.from(readPdf('a-paper', project)!.bytes).toString()).toBe(last)
+      expect(a!.pdf!.id).toBe(b!.pdf!.id)
+    } finally {
+      setCompileSettle(0)
+    }
+  })
+})
+
+describe('where the builds go', () => {
+  test('the user’s cache directory on every system, never the temporary one', () => {
+    expect(cacheRoot({}, 'darwin', '/Users/me')).toBe('/Users/me/Library/Caches/Kehikot/paper')
+    expect(cacheRoot({ XDG_CACHE_HOME: '/x/cache' }, 'linux', '/home/me')).toBe('/x/cache/kehikot/paper')
+    expect(cacheRoot({}, 'linux', '/home/me')).toBe('/home/me/.cache/kehikot/paper')
+    expect(cacheRoot({ LOCALAPPDATA: 'C:/Users/me/AppData/Local' }, 'win32', 'C:/Users/me')).toBe(join('C:/Users/me/AppData/Local', 'Kehikot', 'Cache', 'paper'))
+    expect(cacheRoot({ KEHIKOT_PAPER_BUILD_DIR: '/scratch' }, 'darwin', '/Users/me')).toBe('/scratch')
   })
 })

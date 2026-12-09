@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
+import { cacheRoot } from './cache.ts'
 import { touched } from '../news.ts'
 import { onProjectLeft } from '../stale.ts'
 import { MAIN, hashesOf, paperAt, paperRoot, projectOf, readPaper } from '../store.ts'
@@ -85,8 +86,9 @@ import {
  *
  * ## Where the build goes, and why it is not in the project
  *
- * **The operating system's temporary directory**, in a folder named for a hash
- * of the paper's real path: `<tmpdir>/kehikot-paper/<hash>/`.
+ * **The user's cache directory**, in a folder named for a hash of the paper's
+ * real path: `<cache>/<hash>/`, where `<cache>` is `cacheRoot()` (`cache.ts`):
+ * `~/Library/Caches/Kehikot/paper` on macOS.
  *
  * The storage rule in this workspace is that a project's DATA lives under
  * `<project>/.kehikot/<module>/` and nowhere else, and it is worth being exact
@@ -106,23 +108,27 @@ import {
  *  - **It is per machine.** A SyncTeX file holds absolute paths and a PDF built
  *    by this machine's fonts; neither means anything on another checkout.
  *
- * So: temp, which the host's storage boundary allows by name ("temporary
- * directories are scratch, not storage"). The one cost is that a reboot, or the
- * system's own cleaning of its temp directory, forgets the last good PDF, and
- * the page compiles again on the next open. Tectonic's package cache is its
- * own, under the user's cache directory, and is not this module's to place.
+ * So: the user's cache directory, the place every system names for files a
+ * program can make again. It was the temporary directory, which macOS empties
+ * of what nobody used for a few days, so a paper opened after a weekend was
+ * compiled from nothing; and one cache folder is one path a work machine's IT
+ * can leave out of an antivirus scan. A system that clears its caches forgets
+ * the last good PDF, and the page compiles again on the next open. Tectonic's
+ * package cache is its own, and is not this module's to place.
  *
  * ## The folder
  *
- *     <tmpdir>/kehikot-paper/<hash>/work/   the engine's output directory, emptied before every run
- *     <tmpdir>/kehikot-paper/<hash>/good/   main.pdf, main.synctex.gz and meta.json from the last run that produced a PDF
- *     <tmpdir>/kehikot-paper/<hash>/good/aux/     what that run wrote for the NEXT run to read: every `.aux`, the `.bbl`, the `.toc`
- *     <tmpdir>/kehikot-paper/<hash>/parts/<key>/  one picked selection compiled on its own — see "A part on its own", below
+ *     <cache>/<hash>/work/   the engine's output directory, kept from run to run; emptied only after a run that may have cut a file off
+ *     <cache>/<hash>/good/   main.pdf, main.synctex.gz and meta.json from the last run that produced a PDF
+ *     <cache>/<hash>/good/aux/     what that run wrote for the NEXT run to read: every `.aux`, the `.bbl`, the `.toc`
+ *     <cache>/<hash>/parts/<key>/  one picked selection compiled on its own — see "A part on its own", below
  *
  * Two folders because of the rule the page keeps: **a compile that fails must
  * not take the last good PDF off the screen.** The engine never writes into
  * `good/`; a successful run's files are renamed into it, each atomically, and a
- * failed run leaves it exactly as it was.
+ * failed run leaves it exactly as it was. A run whose PDF, SyncTeX, intermediates
+ * or meta came out the same as the ones kept writes none of them, and a compile
+ * asked of the very files the kept PDF was made from runs nothing at all.
  *
  * ## What the engine can reach
  *
@@ -150,7 +156,7 @@ import {
  *  - **`good/aux/`** — a full build's intermediates, kept. `\includeonly`
  *    reads the numbers of every chapter it leaves out from that chapter's
  *    `.aux`, so the last full build's have to be where the part's compile can
- *    read them, and `work/` is emptied before every run.
+ *    read them, and `work/` is the full build's own, written by every run.
  *  - **`parts/<key>/work/`** — the part's own output directory, seeded from
  *    `good/aux/` and NOT emptied: `latexmk` then knows what changed and runs
  *    the engine once for an edit, where a fresh folder costs three passes.
@@ -179,6 +185,22 @@ import {
 export const TIMEOUT_MS = 180_000
 
 /**
+ * How long a compile asked for waits for the next one before it starts. Saves come one after another while a
+ * person types, and each used to kill the engine already running and empty its folder to begin again: every
+ * one a burst of files written in the temporary directory, each scanned on a work machine. Asks that come
+ * within this of each other are one compile, of the newest text.
+ */
+export const COMPILE_SETTLE_MS = 1500
+let settleMs = COMPILE_SETTLE_MS
+
+/** For tests: how long a compile waits for the next ask (`COMPILE_SETTLE_MS`); 0 starts at once. */
+export function setCompileSettle(ms: number): void {
+  settleMs = ms
+}
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+
+/**
  * How much of an engine's chatter is kept.
  *
  * A paper that loops prints until it is stopped. Past this, output is dropped
@@ -194,6 +216,26 @@ const MAX_SYNCTEX_BYTES = 400_000_000
 const PDF = 'main.pdf'
 const SYNC = 'main.synctex.gz'
 const META = 'meta.json'
+/** Beside `work/`: present when the last run may have left half a file in it, so the next one empties it first. */
+const DIRTY = 'dirty'
+
+/**
+ * Whether a failed run may have left its folder unfit for the next: stopped for time, or ended by TeX's own
+ * fatal error (`! Emergency stop.`, `Fatal error occurred`, `==> Fatal error`), when files it was writing
+ * were cut off. An ordinary error — an undefined command the person is about to fix — leaves the folder whole,
+ * and keeping it is what makes the next compile one pass.
+ */
+export function soiled(timedOut: boolean, said: string): boolean {
+  return timedOut || /Emergency stop|Fatal error/i.test(said)
+}
+
+function mark(file: string): void {
+  try {
+    writeFileSync(file, '')
+  } catch {
+    /* Nothing to mark it with: the next run reads the folder as it is. */
+  }
+}
 
 /** What the last good build was, kept beside it so a restart of this server does not forget it. */
 interface Meta {
@@ -357,7 +399,7 @@ const goodKept = new Map<string, { at: number; inputs: string | null }>()
  * realpath'd by `roots()`, so one paper is one hash whichever way it was named.
  */
 export function buildDir(root: string): string {
-  return join(tmpdir(), 'kehikot-paper', createHash('sha256').update(root).digest('hex').slice(0, 24))
+  return join(cacheRoot(), createHash('sha256').update(root).digest('hex').slice(0, 24))
 }
 
 function executable(path: string): boolean {
@@ -454,6 +496,10 @@ async function compiled(epic: string, project: string | null): Promise<BuildStat
   const job = jobFor(root)
   job.generation += 1
   const mine = job.generation
+  if (settleMs > 0) {
+    await sleep(settleMs)
+    if (mine !== job.generation) return newest(job, epic, project)
+  }
   stop(job.child)
 
   const run = job.tail.then(async () => {
@@ -468,13 +514,49 @@ async function compiled(epic: string, project: string | null): Promise<BuildStat
   })
   job.tail = run.catch(() => undefined)
   await job.tail
-  /* Superseded: wait for whoever superseded this, then report what stands. */
-  while (mine !== job.generation) {
-    const newest = job.generation
+  return mine === job.generation ? buildStatus(epic, project) : newest(job, epic, project)
+}
+
+/** Superseded: wait for whoever superseded this — its wait for the next ask, then its run — and report what stands. */
+async function newest(job: Job, epic: string, project: string | null): Promise<BuildStatus | null> {
+  for (;;) {
+    const seen = job.generation
+    if (settleMs > 0) await sleep(settleMs)
     await job.tail
-    if (newest === job.generation) break
+    if (seen === job.generation) return buildStatus(epic, project)
   }
-  return buildStatus(epic, project)
+}
+
+/**
+ * Whether `file` holds exactly `bytes`. A build whose PDF, SyncTeX or intermediates came out the same as the
+ * ones kept leaves the kept ones as they are: no change, no write.
+ */
+function holds(file: string, bytes: Buffer | string): boolean {
+  try {
+    return readFileSync(file).equals(typeof bytes === 'string' ? Buffer.from(bytes) : bytes)
+  } catch {
+    return false
+  }
+}
+
+/** Put `bytes` at `file` through a scratch file and a rename, unless it holds them already. */
+function keep(file: string, bytes: Buffer | string): void {
+  if (holds(file, bytes)) return
+  writeFileSync(`${file}.tmp`, bytes)
+  renameSync(`${file}.tmp`, file)
+}
+
+/** A build's meta, written unless the one kept says the same of the same PDF; then the one kept, and when it was made, stand. */
+function keepMeta(good: string, meta: Meta | PartMeta, again = false): void {
+  const file = join(good, META)
+  if (again) return keep(file, JSON.stringify(meta))
+  try {
+    const was = JSON.parse(readFileSync(file, 'utf8')) as Meta
+    if (JSON.stringify({ ...was, at: 0 }) === JSON.stringify({ ...meta, at: 0 })) return
+  } catch {
+    /* None, or unreadable: written. */
+  }
+  keep(file, JSON.stringify(meta))
 }
 
 async function once(
@@ -485,6 +567,8 @@ async function once(
   superseded: () => boolean,
   /** A paper kept in folders, narrowed to these sections (a space's subtree), built in its own folder (`partDir`). */
   narrowed: { dir: string; only: readonly string[]; stamp: string } | null = null,
+  /** Pressed for whatever stands (`force`): run even when nothing changed, and say when it ran. */
+  again = false,
 ): Promise<BuildStatus['last']> {
   const started = Date.now()
   const paper = readPaper(epic, project)
@@ -516,14 +600,24 @@ async function once(
     return all && inputsKey(all, found)
   }
   const inputs = named()
+  /* The same files, compiled by the same engine, as the PDF that stands came from, and that build went well
+     in this process: there is nothing a run could change, so nothing is run and nothing is written. */
+  if (!again && !narrowed && inputs !== null && job.last?.ok && goodInputs(root) === inputs) return job.last
 
   const work = join(dir, 'work')
+  const dirty = join(dir, DIRTY)
   try {
-    /* Emptied, so that a PDF left by the run before cannot be mistaken for
-       this run's. `dir` is under the temp directory by construction — it is
-       built from `tmpdir()` and a hex digest, with nothing of the caller's in
-       it — which is what makes a recursive remove here something to write. */
-    rmSync(work, { recursive: true, force: true })
+    /* Kept from run to run, so `latexmk` sees what changed and runs only the passes it needs (and biber only
+       when the `.bcf` moved). Emptied only after a run that may have left half a file in it — one killed, out
+       of time, or stopped by a fatal error (`soiled`) — since a cut-off `.aux` stops every run after it. `dir`
+       is under this module's cache folder by construction — `cacheRoot()` and a hex digest, with nothing of the
+       caller's in it — which is what makes a recursive remove here something to write. */
+    if (existsSync(dirty)) {
+      rmSync(work, { recursive: true, force: true })
+      rmSync(dirty, { force: true })
+    }
+    /* What this run reports from, removed first so that none left by the run before is taken for this run's. */
+    for (const name of [PDF, SYNC, 'main.log']) rmSync(join(work, name), { force: true })
     mkdirSync(work, { recursive: true })
     mkdirSync(join(dir, 'good'), { recursive: true })
     /* TeX Live's engines write `chapters/wire.aux` under the output directory
@@ -537,12 +631,16 @@ async function once(
   }
 
   const went = await runAll(runsFor(engine, MAIN, work), cwd, engine, started, job, superseded, { root, project, biber: needsBiber(source) })
-  if (went === 'superseded') return job.last
+  if (went === 'superseded') {
+    mark(dirty)
+    return job.last
+  }
   if ('error' in went) return failed(engine, started, `${engine.name} could not be started: ${went.error}`)
   const { output, timedOut, confined } = went
 
   const judged = judge({ engine, went, work, root, at: cwd, files: paper?.files ?? [MAIN] })
   const { ok, made, problems, mismatch, fetchable } = judged
+  if (!ok && soiled(timedOut, `${output}\n${logOf(join(work, 'main.log'))}`)) mark(dirty)
   /* A paper with a bibliography, compiled by a bare engine for want of a `latexmk`: its citations are “?”, and it says why. */
   const bare = ok ? bareNote(engine, source) : null
   if (bare) problems.unshift({ severity: 'warning', file: null, line: null, message: bare })
@@ -567,16 +665,17 @@ async function once(
           map = pageMap(table, root)
           if (!narrowed) job.table = { id, table }
         }
-        renameSync(sync, join(dir, 'good', SYNC))
+        if (!holds(join(dir, 'good', SYNC), readFileSync(sync))) renameSync(sync, join(dir, 'good', SYNC))
       } else {
         rmSync(join(dir, 'good', SYNC), { force: true })
         if (!narrowed) job.table = null
       }
-      renameSync(made, join(dir, 'good', PDF))
+      /* The same PDF as the one kept is left where it is: not moved over it again. */
+      if (!holds(join(dir, 'good', PDF), pdf)) renameSync(made, join(dir, 'good', PDF))
       /* After the PDF, which is what this run was for: a build whose
          intermediates could not be kept is still a build, and only the parts
          compiled on their own go without. */
-      const aux = keepIntermediates(work, join(dir, 'good'))
+      const aux = keepIntermediates(work, join(dir, 'good'), readMeta(dir)?.aux ?? null)
       const meta: Meta | PartMeta = {
         id,
         at: Date.now(),
@@ -588,9 +687,7 @@ async function once(
         ...(steady ? { inputs } : {}),
         ...(narrowed ? { only: [...narrowed.only], stamp: narrowed.stamp, unresolved: [] } : {}),
       }
-      const scratch = join(dir, 'good', `${META}.tmp`)
-      writeFileSync(scratch, JSON.stringify(meta))
-      renameSync(scratch, join(dir, 'good', META))
+      keepMeta(join(dir, 'good'), meta, again)
     } catch (error) {
       return failed(engine, started, `The PDF was made and could not be kept: ${(error as Error).message}`)
     }
@@ -781,12 +878,12 @@ export async function runAll(
 /**
  * The folder the engines' own caches are kept in, for every paper.
  *
- * In the temporary directory beside the build folders, and derived like them:
+ * In this module's cache folder beside the build folders, and derived like them:
  * the fonts an engine generated, LuaTeX's font cache, and what biber unpacks.
  * A confined engine cannot write to the TeX trees those would otherwise go to.
  */
 export function cacheDir(): string {
-  return join(tmpdir(), 'kehikot-paper', 'tex-cache')
+  return join(cacheRoot(), 'tex-cache')
 }
 
 export function real(path: string): string | null {
@@ -1084,23 +1181,30 @@ const MAX_INTERMEDIATE_BYTES = 20_000_000
  * which is how a part's build knows the numbers it read are still the ones
  * that stand; null when nothing could be kept.
  */
-function keepIntermediates(work: string, good: string): string | null {
+function keepIntermediates(work: string, good: string, kept: string | null): string | null {
   const next = join(good, 'aux.next')
   try {
-    rmSync(next, { recursive: true, force: true })
-    mkdirSync(next, { recursive: true })
+    const files: [string, Buffer][] = []
     const hash = createHash('sha256')
     for (const name of filesUnder(work).filter(isIntermediate).sort()) {
       const from = join(work, name)
       if (statSync(from).size > MAX_INTERMEDIATE_BYTES) continue
       const bytes = readFileSync(from)
+      files.push([name, bytes])
+      hash.update(name).update('\0').update(bytes).update('\0')
+    }
+    const digest = hash.digest('hex').slice(0, 16)
+    /* The same intermediates as the ones kept (`kept`, their hash): left as they are. */
+    if (digest === kept && existsSync(join(good, 'aux'))) return digest
+    rmSync(next, { recursive: true, force: true })
+    mkdirSync(next, { recursive: true })
+    for (const [name, bytes] of files) {
       mkdirSync(dirname(join(next, name)), { recursive: true })
       writeFileSync(join(next, name), bytes)
-      hash.update(name).update('\0').update(bytes).update('\0')
     }
     rmSync(join(good, 'aux'), { recursive: true, force: true })
     renameSync(next, join(good, 'aux'))
-    return hash.digest('hex').slice(0, 16)
+    return digest
   } catch {
     return null
   }
@@ -1442,14 +1546,14 @@ async function compiledPart(
         const meta = readMeta(dir)
         return Boolean(meta?.aux) && existsSync(join(dir, 'good', 'aux'))
       }
-      const whole = async () => {
-        job.last = await once(epic, project, root, job, superseded)
+      const whole = async (again = false) => {
+        job.last = await once(epic, project, root, job, superseded, null, again)
       }
       const layout = paperAt(epic, project)?.layout
       if (layout && inFolders(layout)) {
         /* The one paper narrowed to a space: its own run of the driver with only that subtree's sections,
            whose numbers are its own, so it needs no whole build to read them from. */
-        if (ask.force) await whole()
+        if (ask.force) await whole(true)
         if (superseded()) return
         const key = partKey(plan.only)
         const held = job.parts.get(key) ?? { last: null, table: null }
@@ -1458,7 +1562,7 @@ async function compiledPart(
         return
       }
       if (ask.force || !numbered() || (ask.full && stale())) {
-        await whole()
+        await whole(ask.force === true)
         if (superseded()) return
       }
       const key = partKey(plan.only)
@@ -1699,18 +1803,15 @@ async function partOnce(
           map = pageMap(table, root)
           held.table = { id, table }
         }
-        copyFileSync(sync, join(good, `${SYNC}.tmp`))
-        renameSync(join(good, `${SYNC}.tmp`), join(good, SYNC))
+        keep(join(good, SYNC), readFileSync(sync))
       } else {
         rmSync(join(good, SYNC), { force: true })
         held.table = null
       }
       /* Copied, not moved: the engine's own folder keeps its PDF, which is what tells `latexmk` there is nothing to do. */
-      writeFileSync(join(good, `${PDF}.tmp`), pdf)
-      renameSync(join(good, `${PDF}.tmp`), join(good, PDF))
+      keep(join(good, PDF), pdf)
       const meta: PartMeta = { id, at: Date.now(), pages, engine: engine.name, hashes, map, only: [...only], stamp, unresolved: missing }
-      writeFileSync(join(good, `${META}.tmp`), JSON.stringify(meta))
-      renameSync(join(good, `${META}.tmp`), join(good, META))
+      keepMeta(good, meta)
       used(pdir)
       evict(root, key, job)
     } catch (error) {

@@ -60,8 +60,8 @@ import { forgetVerdicts, inputsKey, inputsOf, known, remember, type Inputs, type
 export const MAX_CHECKS = 12
 /** How long the checks against one text of a paper may take together. */
 export const BUDGET_MS = 120_000
-/** How long nothing may have been asked before a check is begun. */
-const SETTLE_MS = 1200
+/** How long nothing may have been asked before a check is begun: a few seconds, so that a run of saves or answers is one check of where they ended, not an engine run per step. */
+const SETTLE_MS = 4000
 /** What a paper's own text may come to, for a copy of it to be made and compiled. */
 const MAX_COPY_BYTES = 12_000_000
 const MAX_ERROR = 240
