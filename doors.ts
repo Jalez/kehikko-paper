@@ -33,6 +33,7 @@ import { passageOf, propose, refile, runsTogether, standsIn, withRanges } from '
 import { piecesOf } from './latex/whole.ts'
 import { LOOK_AGAIN, allSeen, outOfDateBecause, relatedTo } from './latex/seen.ts'
 import { ID, MANIFEST, VERSION } from './manifest.ts'
+import { moveIntoTree } from './move.ts'
 import { onProjectLeft, vouched } from './stale.ts'
 import { reasonsGiven } from './tell.ts'
 import { brokeOf, noteAccept, toKnow, undoAccept } from './took.ts'
@@ -89,6 +90,7 @@ import {
   type StartFrom,
 } from './store.ts'
 import { templateList } from './templates.ts'
+import { learnTree } from './tree.ts'
 
 /**
  * Every door this app answers on that is not the page itself.
@@ -2764,6 +2766,17 @@ function partOf(query: URLSearchParams): string | null {
 }
 
 /**
+ * The project's tree of spaces, asked of the host for every request that names a project on the tree
+ * (`learnTree`), so the store reads the one paper in the tree's order as the host says it now; and, the
+ * first time, the project's papers moved into that one paper (`moveIntoTree`). Nothing for a project
+ * not on the tree.
+ */
+async function onTree(project: string): Promise<void> {
+  const at = await learnTree(project)
+  if (at) moveIntoTree(project, at)
+}
+
+/**
  * Every door, asked of the host first.
  *
  * `answerAt` and `laterAt` work on a project path as written; this decides which path that is. A
@@ -2792,6 +2805,7 @@ export async function answer(
     const at = await resolveDoorProject(args)
     if (!at.ok) return { status: 200, body: { jsonrpc: '2.0', id: body.id ?? null, result: { content: [{ type: 'text', text: at.why }], isError: true } } }
     vouched(at.path, at.id, at.movedFrom)
+    await onTree(at.path)
     delete args.projectPath
     const reply = answerAt(method, path, query, { ...body, params: { ...params, arguments: { ...args, project: at.path } } }, ticket)
     if (at.movedFrom) {
@@ -2806,6 +2820,7 @@ export async function answer(
     const at = await resolveDoorProject(named)
     if (!at.ok) return refusal(at.why)
     vouched(at.path, at.id, at.movedFrom)
+    await onTree(at.path)
     const asked = new URLSearchParams(query)
     asked.set('project', at.path)
     const reply = await through(asked, body)

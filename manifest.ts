@@ -286,6 +286,9 @@ export const MANIFEST: Manifest = manifestSchema.parse({
      else; the same key Kehikot's official list gives it. */
   icon: 'lucide:file-text',
   version: VERSION,
+  /* 2: on the tree of spaces a project's papers are moved into its one paper (`move.ts`), so an older
+     release, which reads each epic's own folder, is refused on a project this one has moved. */
+  dataVersion: 2,
   /* Where a host files this module in its list, most fitting first. */
   tags: ['writing', 'reading'],
   summary: 'The paper this epic is aimed at: its LaTeX source in an editor, and the PDF it compiles to beside it.',
@@ -376,8 +379,11 @@ export const MANIFEST: Manifest = manifestSchema.parse({
        said to the agent session that filed it at once (once the seconds for
        Undo are over), with the passage and the reason, a reason given later
        following once; what was accepted is said once the person has answered
-       every suggestion it filed on a file (`tell.ts`, the protocol's follow-up digest). */
-    uses: ['passage:set', 'showing:set', 'state:keep', 'parts:set', 'content:report', 'activity:report', 'address:open', 'agents:message'],
+       every suggestion it filed on a file (`tell.ts`, the protocol's follow-up digest).
+
+       `spaces:read` is `spaces.tree`, from the server: on the tree of spaces the project has one paper,
+       each space's section in its own folder, read in the tree's order (`tree.ts`). */
+    uses: ['passage:set', 'showing:set', 'state:keep', 'parts:set', 'content:report', 'activity:report', 'address:open', 'agents:message', 'spaces:read'],
     /* What this module publishes for the others (protocol 2.21.0): documents for the parts of an
        epic, the chapter files each part has, in its `parts.json` (`chapters.ts`). A skill that needs
        "a module that keeps documents for an epic's parts" — a flow-design skill, say — finds it by this
@@ -401,7 +407,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
        that shows the project's files can say whose a file is without naming this one. */
     [MODULE_FOLDERS]: {
       name: 'Paper',
-      folders: [{ folder: moduleFolder(ID), says: 'Each epic\'s paper: its LaTeX sources, chapters and figures.', derived: false }],
+      folders: [{ folder: moduleFolder(ID), says: 'The paper: its LaTeX sources, chapters and figures (each space\'s section in that space\'s folder; before the tree, each epic\'s paper).', derived: false }],
     },
   },
   health: '/healthz',

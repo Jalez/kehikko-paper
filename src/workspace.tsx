@@ -2485,13 +2485,28 @@ export function Workspace({
         detail: first.message.slice(0, 200),
       })
     }
+    /* What the move into one paper left for the person to settle: the frame lists it, and the item stands
+       while the list does (`clashesIn`). Root's, since the frame is: a place of Root names no parts. */
+    const settle = paper.clashes ?? []
+    if (settle.length) {
+      const frame = paper.files[0] ?? MAIN_FILE
+      items.push({
+        id: `settle:${paper.epic}`.slice(0, 128),
+        state: 'attention',
+        since: at(`settle:${paper.epic}`, 'attention'),
+        label: `${settle.length} line${settle.length === 1 ? '' : 's'} to settle in ${frame}, from moving the papers into one`.slice(0, 120),
+        priority: 'normal',
+        place: { space: [] },
+        detail: settle.join('; ').slice(0, 200),
+      })
+    }
     if (failed && errors[0]) failedBefore.current = true
     else if (failedBefore.current && ran?.ok) {
       /* It compiles again: the host keeps that marked until it has been seen. */
       items.push({ id: `compile:${paper.epic}`.slice(0, 128), state: 'done', since: at(`compile:${paper.epic}`, 'done'), label: 'Compiles again', place: { epic: paper.epic } })
     }
     return JSON.stringify(items)
-  }, [walkable, auto, failed, ran?.ok, errors[0]?.message, errors[0]?.file, errors[0]?.line, parts, paper.epic, wire.projectPath, wire.facts.baseline])
+  }, [walkable, auto, failed, ran?.ok, errors[0]?.message, errors[0]?.file, errors[0]?.line, parts, paper.epic, paper.clashes, paper.files, wire.projectPath, wire.facts.baseline])
   useEffect(() => {
     if (wire.answers && !wire.answers.includes('activity.set')) return
     wire.activity(JSON.parse(inboxKey) as ActivityItem[])
