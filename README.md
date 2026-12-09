@@ -76,6 +76,13 @@ goes in the frame. Every file of that paper is named relative to `.kehikot/`
 spaces there are, and their order and names, are asked of Kehikot
 (`spaces.tree`, `tree.ts`), never read from the folders.
 
+It is compiled from a folder of links under the build folder (`compile/tree.ts`):
+each paper folder of the tree linked in at its own name, and a driver,
+`main.tex`, that includes Root's frame and, at the end of its document, each
+section with the `import` package's `\import{<folder>/}{section}` under its
+space's heading. Narrowed to a space, the same driver holds only that space's
+subtree, built as a part of its own. Nothing is written into the project.
+
 The first time Paper sees such a project, each epic's paper is moved in once
 (`move.ts`): to the space that holds its epic now (Root for an epic no longer
 in the tree), its `main.tex`'s document becoming that space's `section.tex` and
