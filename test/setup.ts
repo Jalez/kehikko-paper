@@ -23,6 +23,14 @@ GlobalRegistrator.register()
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
   process.env.PAPER_STATE_DIR = mkdtempSync(join(tmpdir(), 'kehikot-paper-state-'))
+  /* And its builds: never the person's own cache folder (`compile/cache.ts`). */
+  process.env.KEHIKOT_PAPER_BUILD_DIR = mkdtempSync(join(tmpdir(), 'kehikot-paper-builds-'))
+}
+
+/* A compile starts at once in a test: the wait for the next ask (`COMPILE_SETTLE_MS`) is tested where it is meant. */
+{
+  const { setCompileSettle } = await import('../compile/build.ts')
+  setCompileSettle(0)
 }
 
 /* After the document exists, never as a hoisted import: the client installs its

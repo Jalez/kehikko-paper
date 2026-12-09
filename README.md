@@ -342,23 +342,34 @@ What was fetched is kept, the page says so, and the next compile finishes.
 
 ### Where the build goes
 
-**The operating system's temporary directory**: `<tmpdir>/kehikot-paper/<hash
-of the paper's real path>/`, holding `work/` (the engine's output directory,
-emptied before each run), `good/` (the PDF, SyncTeX file and a small
-`meta.json` from the last run that produced a PDF, and under `good/aux/` what
-that run wrote for the next one to read: every `.aux`, the `.bbl`, the `.toc`)
-`parts/` (one folder per picked selection compiled on its own — see "A
-picked part, compiled on its own") and, while one is running, `check/<pid>/`
-(the scratch copy a suggestion is compiled in — see "Whether the paper compiles
-with it").
+**The user's cache directory**: `~/Library/Caches/Kehikot/paper/<hash of the
+paper's real path>/` on a Mac (`$XDG_CACHE_HOME/kehikot/paper/` or
+`~/.cache/kehikot/paper/` on Linux, `%LOCALAPPDATA%\Kehikot\Cache\paper\` on
+Windows, or wherever `KEHIKOT_PAPER_BUILD_DIR` points; `compile/cache.ts` is the
+one place it is spelled), holding `work/` (the engine's output directory, kept
+from run to run so `latexmk` runs only the passes it needs, and emptied only
+after a run that was stopped or ended in a fatal error), `good/` (the PDF,
+SyncTeX file and a small `meta.json` from the last run that produced a PDF, and
+under `good/aux/` what that run wrote for the next one to read: every `.aux`,
+the `.bbl`, the `.toc`) `parts/` (one folder per picked selection compiled on
+its own — see "A picked part, compiled on its own") and, while one is running,
+`check/<pid>/` (the scratch copy a suggestion is compiled in — see "Whether the
+paper compiles with it"). The engines' own caches are beside them, in
+`tex-cache/`.
 
 Not beside the paper, and not elsewhere under `.kehikot/`: a build is derived —
 losing it costs one compile — it is per machine, and the paper's folder may be
 committed, where an `.aux`, a `.log` and a PDF would be in every `git status`
 and every commit this module offers to make. No engine is ever given the
-paper's folder as its output directory. The cost is that a reboot forgets the
-last good PDF and the page compiles on the next open. Tectonic's own package
-cache is its own, under the user's cache directory.
+paper's folder as its output directory. Not the temporary directory either:
+macOS empties it of what has not been used for a few days, which made the
+first compile after a weekend a compile from nothing, and one cache folder is
+one path a work machine's IT can leave out of an antivirus scan.
+
+**No change, no write.** A compile waits a moment and a half for the next save,
+so a run of saves is one compile of the newest text. A compile of the very files
+the kept PDF was made from runs nothing. A run whose PDF, SyncTeX file or
+intermediates came out the same as the kept ones leaves those where they are.
 
 ## Between the source and the PDF
 
