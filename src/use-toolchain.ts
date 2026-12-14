@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { ToolchainStatus } from '../compile/install.ts'
 import type { PieceId } from '../compile/toolchain.ts'
-import { json, post } from './api.ts'
+import { json, post, streams } from './api.ts'
 
 /** The stream the server sends an install's status on (`TOOLCHAIN_EVENTS` in compile/install.ts). */
 export const TOOLCHAIN_EVENTS = '/api/toolchain/events'
@@ -63,7 +63,7 @@ export function useToolchain(onDone: (complete: boolean) => void) {
      the press and the stream opening is in the status the stream opens with. */
   useEffect(() => {
     if (!running) return
-    return subscribe<Record<string, unknown>>(TOOLCHAIN_EVENTS, (body) => take(body), { probe: true })
+    return subscribe<Record<string, unknown>>(TOOLCHAIN_EVENTS, (body) => take(body), { probe: true, EventSource: streams.EventSource })
   }, [running, take])
 
   const install = useCallback(

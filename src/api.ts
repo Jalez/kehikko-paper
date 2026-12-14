@@ -59,6 +59,13 @@ export function standIn(next: string | null): void {
   project = next
 }
 
+/**
+ * The stream the page's subscriptions read with. Unset, the protocol's own (it reads with `fetch`,
+ * so it carries the page's ticket); a test sets an `EventSource`-shaped stand-in here and says what
+ * the server sends. Never set outside tests: a browser's `EventSource` cannot carry the ticket.
+ */
+export const streams: { EventSource?: typeof EventSource } = {}
+
 let projectId: string | null = null
 
 /** The open project's permanent id (protocol 2.1.0), or null when the host sent none. */
