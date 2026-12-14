@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 
 import type { BuildStatus } from '../compile/build.ts'
 import type { ToolchainStatus } from '../compile/install.ts'
+import { streams } from '../src/api.ts'
 import { CompilerOffer } from '../src/compiler-offer.tsx'
 
 /**
@@ -90,7 +91,7 @@ const mismatched: BuildStatus = {
 beforeEach(() => {
   Source.open = []
   Source.made = 0
-  ;(globalThis as { EventSource?: unknown }).EventSource = Source
+  streams.EventSource = Source as unknown as typeof EventSource
   calls = []
   state = fresh()
   onInstall = (pieces) => {
@@ -111,7 +112,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   globalThis.fetch = fetchWas
-  ;(globalThis as { EventSource?: unknown }).EventSource = undefined
+  streams.EventSource = undefined
 })
 
 /** Let the page run for a moment, inside React's own bookkeeping. */

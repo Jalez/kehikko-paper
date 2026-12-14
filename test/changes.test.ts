@@ -109,7 +109,7 @@ interface Opened {
 
 async function open(asker: 'page' | 'program' | 'elsewhere' = 'page'): Promise<Opened | Response> {
   const url = new URL(`http://127.0.0.1:7870/api/watch?${new URLSearchParams({ project, epic })}`)
-  const response = await watchDoor(new Request(url), { asker, url, ticket: null })
+  const response = await watchDoor(new Request(url), { asker, url, ticket: null, secret: true, session: true })
   if (!response) throw new Error('the door did not answer')
   if (response.status !== 200) return response
   const reader = response.body!.getReader()
@@ -248,13 +248,13 @@ describe('/api/watch', () => {
   test('refuses another site, a bad epic, and a folder the host does not hold', async () => {
     expect(((await open('elsewhere')) as Response).status).toBe(403)
     const url = new URL(`http://127.0.0.1:7870/api/watch?${new URLSearchParams({ project, epic: '../x' })}`)
-    expect((await watchDoor(new Request(url), { asker: 'page', url, ticket: null }))!.status).toBe(400)
+    expect((await watchDoor(new Request(url), { asker: 'page', url, ticket: null, secret: true, session: true }))!.status).toBe(400)
     host.auto = false
     const other = join(root, 'elsewhere')
     mkdirSync(other)
     const foreign = new URL(`http://127.0.0.1:7870/api/watch?${new URLSearchParams({ project: other, epic })}`)
-    expect((await watchDoor(new Request(foreign), { asker: 'page', url: foreign, ticket: null }))!.status).toBe(409)
+    expect((await watchDoor(new Request(foreign), { asker: 'page', url: foreign, ticket: null, secret: true, session: true }))!.status).toBe(409)
     const elsewhere = new URL('http://127.0.0.1:7870/api/paper')
-    expect(await watchDoor(new Request(elsewhere), { asker: 'page', url: elsewhere, ticket: null })).toBeUndefined()
+    expect(await watchDoor(new Request(elsewhere), { asker: 'page', url: elsewhere, ticket: null, secret: true, session: true })).toBeUndefined()
   })
 })

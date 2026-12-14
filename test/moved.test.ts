@@ -118,7 +118,8 @@ describe('a project whose folder moved', () => {
     host.up = false
     const reply = await save(OLD, 'nope', '')
     expect(reply?.status).toBe(409)
-    expect((reply?.body as { error: string }).error).toBe(DOOR_PROJECT_SAYS.notProject(OLD))
+    /* A host that does not answer is not a host that said no: the person is told to try again. */
+    expect((reply?.body as { error: string }).error).toBe(DOOR_PROJECT_SAYS.noHost(OLD))
     expect(readFileSync(join(OLD, '.kehikot', 'paper', 'thesis', 'main.tex'), 'utf8')).toBe(MAIN)
   })
 

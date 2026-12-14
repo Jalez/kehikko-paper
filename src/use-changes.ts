@@ -1,7 +1,7 @@
 import { subscribe } from 'kehikot-module-protocol/client'
 import { useEffect, useRef } from 'react'
 
-import { apiUrl, json, standingIn } from './api.ts'
+import { apiUrl, json, standingIn, streams } from './api.ts'
 
 /**
  * Keeping up with a paper (2.8.0): what has been suggested, what is waiting to be saved and what
@@ -114,7 +114,7 @@ export function useChanges(
     const unsubscribe = shown
       ? subscribe<unknown>(apiUrl('/api/watch', { epic }), (said, name) => {
           if (name === 'ready' || name === 'changed') fresh(said)
-        }, { events: ['ready', 'changed'], probe: true })
+        }, { events: ['ready', 'changed'], probe: true, EventSource: streams.EventSource })
       : () => {}
 
     askNow.current = () => ask(true)

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { useMemo, useState } from 'react'
 
 import { parseLatex } from '../latex/parse.ts'
-import { standIn } from '../src/api.ts'
+import { standIn, streams } from '../src/api.ts'
 import { App } from '../src/app.tsx'
 import type { EditorProps } from '../src/editor/source-editor.tsx'
 import type { PreviewProps } from '../src/pdf/pdf-view.tsx'
@@ -324,7 +324,7 @@ describe('saving', () => {
 
   test('a file changed on disk with nothing typed here is simply taken, and compiled', async () => {
     WatchStream.open = []
-    ;(globalThis as { EventSource?: unknown }).EventSource = WatchStream
+    streams.EventSource = WatchStream as unknown as typeof EventSource
     try {
       await open()
       await waitFor(() => expect(posted('/api/compile')).toHaveLength(1))
@@ -336,7 +336,7 @@ describe('saving', () => {
       await waitFor(() => expect(posted('/api/compile').length).toBeGreaterThanOrEqual(2))
       expect(posted('/api/file')).toHaveLength(0)
     } finally {
-      ;(globalThis as { EventSource?: unknown }).EventSource = undefined
+      streams.EventSource = undefined
     }
   })
 })
@@ -781,10 +781,10 @@ describe('a suggested change', () => {
 describe('a change that arrives', () => {
   beforeEach(() => {
     WatchStream.open = []
-    ;(globalThis as { EventSource?: unknown }).EventSource = WatchStream
+    streams.EventSource = WatchStream as unknown as typeof EventSource
   })
   afterEach(() => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = undefined
+    streams.EventSource = undefined
   })
   const at = MAIN.indexOf('tpyo')
   const suggestion = () => ({ id: 'p1', file: 'main.tex', from: at, to: at + 4, text: 'typo', was_text: 'tpyo', was: hashOf(MAIN), why: 'A misspelling.', by: 'an agent', at: 1, asked: { find: 'tpyo', replace: 'typo' } })

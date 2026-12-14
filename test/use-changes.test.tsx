@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, renderHook } from '@testing-library/react'
 
-import { standIn } from '../src/api.ts'
+import { standIn, streams } from '../src/api.ts'
 import { useChanges } from '../src/use-changes.ts'
 import { hiddenBy } from '../src/use-paper.ts'
 import { useShown } from '../src/use-shown.ts'
@@ -67,7 +67,7 @@ afterEach(() => {
   cleanup()
   globalThis.fetch = realFetch
   globalThis.setTimeout = realTimeout
-  ;(globalThis as { EventSource?: unknown }).EventSource = undefined
+  streams.EventSource = undefined
   ;(window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1024, height: 768 })
   standIn(null)
 })
@@ -110,7 +110,7 @@ describe('useShown', () => {
 
 describe('useChanges', () => {
   test('not shown: asked once, so the page knows what is waiting, and nothing is listened to (#88)', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     const heard: unknown[] = []
     renderHook(() => useChanges('a-paper', false, 0, (body) => heard.push(body)))
     await settle()
@@ -120,7 +120,7 @@ describe('useChanges', () => {
   })
 
   test('a page that starts believing it is not shown and then is: the suggestions it heard stay, and it listens (#88)', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     const heard: Record<string, unknown>[] = []
     const { rerender } = renderHook(({ shown }) => useChanges('a-paper', shown, 0, (body) => heard.push(body)), { initialProps: { shown: false } })
     await settle()
@@ -132,7 +132,7 @@ describe('useChanges', () => {
   })
 
   test('shown: one ask and one stream, and nothing scheduled on a clock', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     const heard: unknown[] = []
     const intervals: unknown[] = []
     const realInterval = globalThis.setInterval
@@ -158,7 +158,7 @@ describe('useChanges', () => {
   })
 
   test('an hour of a quiet stream is still one ask', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     renderHook(() => useChanges('a-paper', true, 0, () => {}))
     await settle()
     await act(async () => Stream.made[0]!.send('ready', { tag: 't1' }))
@@ -170,7 +170,7 @@ describe('useChanges', () => {
   })
 
   test('changed with a new tag asks once; with the tag held, not at all', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     const heard: Record<string, unknown>[] = []
     renderHook(() => useChanges('a-paper', true, 0, (body) => heard.push(body)))
     await settle()
@@ -187,7 +187,7 @@ describe('useChanges', () => {
   })
 
   test('hidden again: the stream is closed and it asks once; shown again: asked once and listened to, naming what it holds', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     const { rerender } = renderHook(({ shown }) => useChanges('a-paper', shown, 0, () => {}), { initialProps: { shown: true } })
     await settle()
     rerender({ shown: false })
@@ -205,7 +205,7 @@ describe('useChanges', () => {
   })
 
   test('a stream that drops does not start a poll: it is reopened, and its ready asks only if the tag moved', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     renderHook(() => useChanges('a-paper', true, 0, () => {}))
     await settle()
     await act(async () => Stream.made[0]!.send('ready', { tag: 't1' }))
@@ -224,7 +224,7 @@ describe('useChanges', () => {
   })
 
   test('a tab put behind closes the stream; brought back, it opens again and its ready catches up', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     let state: DocumentVisibilityState = 'visible'
     const was = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState') ?? Object.getOwnPropertyDescriptor(document, 'visibilityState')
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
@@ -268,7 +268,7 @@ describe('useChanges', () => {
   }
 
   test('project A, then B, then A again: the pending suggestions are read again on return', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     withProposals()
     const heard: Record<string, unknown>[] = []
     const { rerender } = renderHook(({ epic }) => useChanges(epic, true, 0, (body) => heard.push(body)), { initialProps: { epic: 'thesis' as string | null } })
@@ -294,7 +294,7 @@ describe('useChanges', () => {
   })
 
   test('epic X, then Y, then X again within one project: X is read again on return', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     withProposals()
     const heard: Record<string, unknown>[] = []
     const { rerender } = renderHook(({ epic }) => useChanges(epic, true, 0, (body) => heard.push(body)), { initialProps: { epic: 'x' as string | null } })
@@ -314,7 +314,7 @@ describe('useChanges', () => {
      decision's answer, a save's, a re-read) while the server's tag stayed the one the page held;
      a nudge that named that tag was answered `same`, and the list the server holds never arrived. */
   test('a nudge after the page took a list from elsewhere asks in full, and the list the server holds arrives', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     withProposals()
     const heard: Record<string, unknown>[] = []
     const { rerender } = renderHook(({ nudge }) => useChanges('thesis', true, nudge, (body) => heard.push(body)), { initialProps: { nudge: 0 } })
@@ -329,7 +329,7 @@ describe('useChanges', () => {
   })
 
   test('an answer the page did not take leaves no tag: the next news is asked in full', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     withProposals()
     let take = false
     const heard: Record<string, unknown>[] = []
@@ -352,7 +352,7 @@ describe('useChanges', () => {
   })
 
   test('a stream reopened after the switch says ready with a tag already seen: the list still arrives once', async () => {
-    ;(globalThis as { EventSource?: unknown }).EventSource = Stream
+    streams.EventSource = Stream as unknown as typeof EventSource
     withProposals()
     const heard: Record<string, unknown>[] = []
     const { rerender } = renderHook(({ epic }) => useChanges(epic, true, 0, (body) => heard.push(body)), { initialProps: { epic: 'thesis' as string | null } })
