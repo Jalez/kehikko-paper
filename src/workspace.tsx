@@ -23,7 +23,7 @@ import { packageSaid } from './lib/files.ts'
 import { PROJECT_PAPER } from './lib/tree-paper.ts'
 import { keepDraft, type Editor, type EditorControl } from './editor/source-editor.tsx'
 import { MAIN_FILE, fileAfterTicks, fileOnOpening, filesShown, heldBy, inProject, narrowed, spaceNarrowed, noPage, pageOfSheet, pagesDrawn, pagesOfSheets, partOf, tabsOf, ticksOf } from './focus.ts'
-import { HeaderFallback } from './header-fallback.tsx'
+import { HeaderFallback, type HeaderFallbackHost } from 'kehikot-module-protocol/client/header-fallback'
 import { footerItems } from './footer.ts'
 import { headerOf } from './header.ts'
 import { byteAt, indexAt, lineAt, startOfLine, textOfLine, toDisk } from './lib/offsets.ts'
@@ -166,6 +166,9 @@ interface Going {
 
 /** A space's own text on the tree (`SECTION` in `store.ts`, which the page does not import). */
 const SECTION_FILE = 'section.tex'
+
+/* Whether the page draws its own header control is decided once, in `usePaper` (`wire.fallback`, the protocol's rule): where it is asked for, it is drawn. */
+const DECIDED: HeaderFallbackHost = { where: 'unhosted' }
 
 export function Workspace({
   paper,
@@ -2633,8 +2636,8 @@ export function Workspace({
     },
     [wire.press],
   )
-  /* Whether the page draws its own way to the items: nobody frames it, or the host does not draw them (told by its greeting; from an older host, until a press has arrived). */
-  const fallback = wire.where !== 'hosted' || !wire.hostDraws
+  /* Whether the page draws its own way to the items: no host draws them (`headerFallbackShows`, the protocol's one rule). */
+  const fallback = wire.fallback
 
   /** One file's editor: the whole of what the page asks of an editor, for that file. */
   /* Each file's editor state, history included, kept for as long as this page
@@ -2815,7 +2818,7 @@ export function Workspace({
             </span>
             </>
             )}
-            {fallback && <HeaderFallback items={items} onPress={press} className={cn('relative shrink-0', footed && 'ml-auto')} />}
+            {fallback && <HeaderFallback host={DECIDED} items={items} onPress={press} className={cn('relative shrink-0', footed && 'ml-auto')} />}
           </div>
           )}
           <div ref={editorBox} className="min-h-0 flex-1" data-regions={columned ? regions.length : undefined} data-mounted={columned ? mountedCount : undefined}>
@@ -2879,7 +2882,7 @@ export function Workspace({
               setTab('source')
             }}
           >
-            {fallback && <HeaderFallback items={items} onPress={press} className="relative ml-auto shrink-0 @min-[720px]:hidden" />}
+            {fallback && <HeaderFallback host={DECIDED} items={items} onPress={press} className="relative ml-auto shrink-0 @min-[720px]:hidden" />}
           </ChangesPane>
         )}
         <div className={cn('min-h-0 min-w-0 flex-1 flex-col', tab === 'pdf' ? 'flex' : 'hidden', !listOpen && '@min-[720px]:flex')}>
@@ -2938,7 +2941,7 @@ export function Workspace({
             </p>
           )}
           <div className="relative min-h-0 flex-1">
-            {fallback && <HeaderFallback items={items} onPress={press} align="left" className="absolute top-1 left-1 @min-[720px]:hidden" />}
+            {fallback && <HeaderFallback host={DECIDED} items={items} onPress={press} align="left" className="absolute top-1 left-1 @min-[720px]:hidden" />}
             {/* Laid over the corner of the page it is about, where it takes no row. */}
             {ran && stale && !compiling && !footed && (
               <span className="bg-background/90 text-muted-foreground absolute right-1 bottom-1 z-10 rounded border px-1 text-[0.65rem]" data-stale>

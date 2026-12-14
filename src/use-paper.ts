@@ -3,6 +3,7 @@ import { PROJECT_PAPER } from './lib/tree-paper.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useHost, type KeptCodec } from 'kehikot-module-protocol/client/react'
+import { headerFallbackShows } from 'kehikot-module-protocol/client/header-fallback'
 import { pdfFind } from './pdf/finding.ts'
 
 /** The kept string as the host keeps it: `remembered.ts` reads and writes its own spelling. */
@@ -14,7 +15,6 @@ import { seenOf } from '../latex/seen.ts'
 import type { Paper } from '../store.ts'
 import type { Broke } from '../took.ts'
 import { json, knownAs, post, standIn, standingIn } from './api.ts'
-import { headerDrawn, rememberHeaderDrawn } from './header-fallback.tsx'
 import { useChanges } from './use-changes.ts'
 import { useShown } from './use-shown.ts'
 
@@ -229,10 +229,8 @@ export function usePaper(framed: boolean) {
   const [hostHides, setHostHides] = useState(false)
 
   const goto = useRef<GotoHandler>(() => {})
-  /* The open paper's workspace puts its handler here, as it does for `goto`,
-     and counts the presses a host sent: a host that sends one draws the header. */
+  /* The open paper's workspace puts its handler here, as it does for `goto`. */
   const press = useRef<PressHandler>(NO_PRESS)
-  const [pressed, setPressed] = useState(headerDrawn)
   /** What the host keeps for this container (this Paper on this kehikko), as the host store holds it: read where it is needed. */
   const kept = useRef<string | null>(null)
   const standingOn = useRef<string | null | undefined>(undefined)
@@ -361,11 +359,7 @@ export function usePaper(framed: boolean) {
       onGoto: (message, answer) => goto.current(message, answer),
       /* The host's find bar: the client's own search, once every sheet of the PDF has its words laid out (`pdf/finding.ts`). */
       onFind: pdfFind.onFind,
-      onPress: (pressing) => {
-        rememberHeaderDrawn()
-        setPressed(true)
-        return press.current(pressing)
-      },
+      onPress: (pressing) => press.current(pressing),
     },
     {
       gotoBackstop: 900,
@@ -390,9 +384,9 @@ export function usePaper(framed: boolean) {
   }, [drawn, ready, loading])
   /* The container's string, which the host store replaces when the person moves to another kehikko. */
   kept.current = host.kept
-  const { where, resize, request, point, passage: pointed, header, footer, answers, drawsHeader, drawsFooter, activity } = host
-  /* Whether the host draws this module's header: its own word when it has one (1.4.0), else a press having arrived. */
-  const hostDraws = drawsHeader ?? pressed
+  const { where, resize, request, point, passage: pointed, header, footer, answers, drawsFooter, activity } = host
+  /* Whether the page draws its own way to its header items: no host draws them (the protocol's one rule). */
+  const fallback = headerFallbackShows(host)
 
   /** Start a paper for an epic that has none: the plain article, a built-in template, or a copy of a folder. Answers why not, or null. */
   const start = useCallback(async (epic: string, from?: StartFrom): Promise<string | null> => {
@@ -701,8 +695,8 @@ export function usePaper(framed: boolean) {
       drawsFooter,
       /** What this module's things are doing now, for the host's Inbox (`activity.set`). Replaces the whole list. */
       activity,
-      /** Whether the host draws the header: its greeting says (`drawsHeader`), and from an older host a press having arrived does. */
-      hostDraws,
+      /** Whether the page draws its own header control: no host draws the header (`headerFallbackShows`). */
+      fallback,
       /** The methods the host answers for this module, or null from a host that does not say. */
       answers,
       kept,
@@ -726,7 +720,7 @@ export function usePaper(framed: boolean) {
       askAgain,
       again,
     }),
-    [sight, where, host.projectPath, host.epic, said, resize, point, pointed, request, host.openAddress, parts, space, keep, show, start, setPaper, disk, proposals, facts, review, refreshProposals, heardFor, epicOnScreen, answerOne, acceptAll, busy, saving, save, askAgain, again, header, footer, drawsFooter, activity, hostDraws, answers],
+    [sight, where, host.projectPath, host.epic, said, resize, point, pointed, request, host.openAddress, parts, space, keep, show, start, setPaper, disk, proposals, facts, review, refreshProposals, heardFor, epicOnScreen, answerOne, acceptAll, busy, saving, save, askAgain, again, header, footer, drawsFooter, activity, fallback, answers],
   )
 }
 

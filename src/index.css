@@ -1,4 +1,6 @@
 @import 'tailwindcss';
+/* The protocol's own components (the header fallback) are drawn with this theme. */
+@source '../node_modules/kehikot-module-protocol/dist/client';
 
 /**
  * The palette and the two layout rules that matter more here than the colours.
@@ -206,6 +208,8 @@
   --color-ring: var(--ring);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  /* What the protocol's components call destructive (an armed or failed run) is this page's gone. */
+  --color-destructive: var(--gone);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
 

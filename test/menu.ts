@@ -3,7 +3,7 @@ import { fireEvent } from '@testing-library/react'
 /**
  * The page's header items, read and pressed the way a person without a
  * header-drawing host does: through the one small control in the page's corner
- * (`src/header-fallback.tsx`). It draws exactly what was declared to the host
+ * (the protocol's `HeaderFallback`). It draws exactly what was declared to the host
  * and calls the handler the host's presses reach, so a test that presses here
  * is pressing the item — `header-page.test.tsx` is where the messages
  * themselves are driven.
