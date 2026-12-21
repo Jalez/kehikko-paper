@@ -127,11 +127,17 @@ export function problemsFrom(
   /* Output that ended inside a tool's block — a killed run — still said it. */
   if (quoted && opened) for (const problem of saidByTool(quoted, advise)) add(problem)
 
+  addLogProblems(log, out.some((one) => one.severity === 'error'), add)
+
+  /* Errors first: they are why there is no new PDF. */
+  return [...out.filter((one) => one.severity === 'error'), ...out.filter((one) => one.severity === 'warning')]
+}
+
+function addLogProblems(log: string, hadError: boolean, add: (problem: Problem) => void): void {
   /* The log, for what stderr did not carry: classic `!` errors when nothing
      above found one, and LaTeX's own warnings — an undefined reference or
      citation is the warning an author most needs and Tectonic prints none. */
   const lines = log.split('\n')
-  const hadError = out.some((one) => one.severity === 'error')
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!
     if (!hadError && line.startsWith('! ')) {
@@ -156,9 +162,6 @@ export function problemsFrom(
       add({ severity: 'warning', file: null, line: where ? Number(where[1]) : null, message })
     }
   }
-
-  /* Errors first: they are why there is no new PDF. */
-  return [...out.filter((one) => one.severity === 'error'), ...out.filter((one) => one.severity === 'warning')]
 }
 
 /** The two `error:` lines Tectonic puts around a tool's output. They say nothing themselves. */
