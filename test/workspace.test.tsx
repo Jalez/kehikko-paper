@@ -441,6 +441,19 @@ describe('what was typed and not saved, across a reload of the page', () => {
     }
   }
 
+  test('only the reopened editor saves a draft left before the typing pause', async () => {
+    const editor = await open()
+    const mine = MAIN + 'Draft'
+    fireEvent.change(editor, { target: { value: mine } })
+    cleanup()
+    await new Promise((done) => setTimeout(done, 60))
+    expect(posted('/api/file')).toEqual([])
+
+    expect((await open()).value).toBe(mine)
+    await waitFor(() => expect(disk['main.tex']).toBe(mine))
+    expect(posted('/api/file')).toHaveLength(1)
+  })
+
   test('the words are back in the same file, and are saved as they would have been', async () => {
     const editor = await open()
     await waitFor(() => expect(posted('/api/compile')).toHaveLength(1))

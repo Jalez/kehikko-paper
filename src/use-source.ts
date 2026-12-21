@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { Proposal } from '../latex/propose.ts'
 import type { Paper } from '../store.ts'
@@ -169,10 +169,20 @@ export function useSource({
   if (epicRef.current !== epic) {
     epicRef.current = epic
     docs.current = new Map()
-    for (const one of timers.current.values()) clearTimeout(one)
     timers.current = new Map()
     loading.current = new Set()
   }
+  /* The tab keeps the draft for the next editor. This editor must stop
+     saving it, including when a read or save finishes after unmount. */
+  useLayoutEffect(() => {
+    epicRef.current = epic
+    const pending = timers.current
+    return () => {
+      epicRef.current = null
+      for (const timer of pending.values()) clearTimeout(timer)
+      pending.clear()
+    }
+  }, [epic])
   useEffect(() => {
     setFile(main)
     setConflict(null)
@@ -319,7 +329,7 @@ export function useSource({
           void saveNow(name).then(() => {
             /* Typed during the save: go again, after the same pause. */
             const now = docs.current.get(name)
-            if (now && now.text !== now.saved && !conflictRef.current && !timers.current.has(name)) {
+            if (epicRef.current === epic && now && now.text !== now.saved && !conflictRef.current && !timers.current.has(name)) {
               timers.current.set(
                 name,
                 setTimeout(() => {
@@ -332,7 +342,7 @@ export function useSource({
         }, saveDelay),
       )
     },
-    [file, redraw, saveDelay, saveNow, hold],
+    [epic, file, redraw, saveDelay, saveNow, hold],
   )
 
   editRef.current = edit
