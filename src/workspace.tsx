@@ -1,4 +1,4 @@
-import { LIMITS, partsOfFile, spaceOfKehikotPath, type ActivityItem, type Passage as WirePassage } from 'kehikot-module-protocol'
+import { LIMITS, partsOfFile, pickedParts, spaceOfKehikotPath, type ActivityItem, type Passage as WirePassage } from 'kehikot-module-protocol'
 import { useFocus } from 'kehikot-module-protocol/client/react'
 import type { EditorState } from '@codemirror/state'
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -225,11 +225,19 @@ export function Workspace({
   const ticked = useFocus({ parts: wire.parts, epic: paper.epic, projectPath: wire.projectPath })
   const parts = ticked.parts
   const pdf = build?.pdf ?? null
-  /* Parts picked narrow the paper; on the tree of spaces, the space the canvas is on does (its subtree), the same way. */
+  /* A single child is also a picked part on the wire, often without any
+     documents. Its space path owns the subtree. Multiple picks still narrow
+     within the parent by their part metadata. */
+  const space = wire.space?.join('/') ?? ''
+  const bySpace = space !== '' && pickedParts(parts).length <= 1
+  const section = space ? paper.files.find((name) => {
+    const at = spaceOfKehikotPath(name)
+    return at?.rest === SECTION_FILE && at.ids.join('/') === space
+  }) : undefined
   const focus = useMemo(
-    () => narrowed(ticked, paper, pdf, file) ?? spaceNarrowed(wire.space ?? [], paper, pdf, file),
+    () => bySpace ? spaceNarrowed(wire.space, paper, pdf, file) : narrowed(ticked, paper, pdf, file),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ticked, paper.epic, paper.files, paper.others, paper.pulls, pdf?.id, file, (wire.space ?? []).join('/')],
+    [ticked, paper.epic, paper.files, paper.others, paper.pulls, pdf?.id, file, space, bySpace],
   )
   const focusRef = useRef(focus)
   focusRef.current = focus
@@ -345,7 +353,6 @@ export function Workspace({
      ticked: the ref holds what was ticked when this last ran, so a re-render,
      a re-read of the paper or a save never moves the editor, and neither does
      opening a paper (that is the effect above). */
-  const space = wire.space?.join('/') ?? ''
   const ticks = space ? JSON.stringify([space, ticksOf(parts)]) : ticksOf(parts)
   /* How far down the PDF was, read while drawing and before anything can have
      been written over it; only under the ticks it was scrolled under, since
@@ -379,7 +386,9 @@ export function Workspace({
        return below, for that case and for a file kept open under unsaved text. */
     setAdopted(false)
     sayAgain((n) => n + 1)
-    const next = fileAfterTicks(focusRef.current, file, midEdit, frame)
+    /* Going back up selects the parent even though the child is still in
+       its subtree. Never move away from a draft. */
+    const next = bySpace && section && !midEdit ? section : fileAfterTicks(focusRef.current, file, midEdit, frame)
     if (next === null) return
     setOnPassage(false)
     notice(null)
@@ -1599,10 +1608,7 @@ export function Workspace({
     })
   })()
   /* Root already has the frame. Only a child needs a section to start writing. */
-  const unstarted = paper.epic === PROJECT_PAPER && space !== '' && !paper.files.some((file) => {
-    const at = spaceOfKehikotPath(file)
-    return at !== null && at.rest === SECTION_FILE && at.ids.join('/') === space
-  })
+  const unstarted = paper.epic === PROJECT_PAPER && space !== '' && !section
   const columnKey = columnFiles.join('\n')
   const regions: ColumnRegion[] = columnFiles.map((name) => ({
     file: name,
