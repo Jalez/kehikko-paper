@@ -125,3 +125,9 @@ Feature: Paper
     Given I choose a paper with separate sections
     When I start it and try to replace it with an article
     Then the original outline and bibliography remain
+
+  @UC-PAPER-22
+  Scenario: I read the live project paper without pinning
+    Given the project paper is visible at Root
+    When I visit Login and return to Root
+    Then the paper stays uncovered and receives changes through the original stream

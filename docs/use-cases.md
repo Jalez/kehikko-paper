@@ -26,3 +26,4 @@ their fixtures, so the scenarios use the same setup and teardown as regression t
 - **UC-PAPER-19** An agent reads one branch of the paper.
 - **UC-PAPER-20** I control automatic review and navigation.
 - **UC-PAPER-21** I start from a built-in template and keep my work if I start again.
+- **UC-PAPER-22** I read the live project paper without pinning.

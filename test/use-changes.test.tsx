@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, renderHook } from '@testing-library/react'
 
@@ -162,41 +163,49 @@ describe('useChanges', () => {
     expect(timeouts).toEqual([])
   })
 
-  test('Root stays live after visiting a space and returning to the same paper', async () => {
-    streams.EventSource = Stream as unknown as typeof EventSource
-    const fetchChanges = globalThis.fetch
-    globalThis.fetch = (async (input, init) => {
-      if (String(input).includes('/api/paper')) return Response.json({ ok: true, paper: { epic: PROJECT_PAPER } })
-      return fetchChanges(input, init)
-    }) as typeof fetch
-    const { result } = renderHook(() => usePaper(true))
-    const source = { postMessage: () => {} }
-    const post = (data: unknown) => {
-      const event = new MessageEvent('message', { data, origin: 'http://localhost:7777' })
-      Object.defineProperty(event, 'source', { value: source })
-      act(() => { window.dispatchEvent(event) })
-    }
-    const root = { project: 'project', projectPath: '/work/project', storage: 'tree', scope: 'project', epic: null, theme: 'light', selection: [] }
-    post({ type: MESSAGE.HELLO, protocol: PROTOCOL, session: 's', context: root, state: null })
-    await settle()
-    expect(result.current.sight.at).toBe('reading')
-    expect(coverFor(result.current, { epic: true })).toBeNull()
-    expect(Stream.made).toHaveLength(1)
-    const space = { id: 'login', path: [{ id: 'auth', name: 'Auth' }, { id: 'login', name: 'Login' }] }
-    post({ type: MESSAGE.CONTEXT, protocol: PROTOCOL, ...root, scope: 'epic', epic: 'auth', space })
-    expect(result.current.space).toEqual(['auth', 'login'])
-    post({ type: MESSAGE.CONTEXT, protocol: PROTOCOL, ...root })
-    await settle()
-    expect(result.current.space).toEqual([])
-    expect(coverFor(result.current, { epic: true })).toBeNull()
-    expect(Stream.made).toHaveLength(1)
-    expect(Stream.made[0]!.closed).toBe(false)
-    tag = 't2'
-    await act(async () => Stream.made[0]!.send('changed', { tag }))
-    await settle()
-    expect(changesAsked()).toHaveLength(2)
-    expect(changesAsked()[1]!.searchParams.get('since')).toBe('t1')
-  })
+  journey('UC-PAPER-22',
+    ["Given the project paper is visible at Root", async () => {
+      streams.EventSource = Stream as unknown as typeof EventSource
+      const fetchChanges = globalThis.fetch
+      globalThis.fetch = (async (input, init) => {
+        if (String(input).includes('/api/paper')) return Response.json({ ok: true, paper: { epic: PROJECT_PAPER } })
+        return fetchChanges(input, init)
+      }) as typeof fetch
+      const { result } = renderHook(() => usePaper(true))
+      const source = { postMessage: () => {} }
+      const post = (data: unknown) => {
+        const event = new MessageEvent('message', { data, origin: 'http://localhost:7777' })
+        Object.defineProperty(event, 'source', { value: source })
+        act(() => { window.dispatchEvent(event) })
+      }
+      const root = { project: 'project', projectPath: '/work/project', storage: 'tree', scope: 'project', epic: null, theme: 'light', selection: [] }
+      post({ type: MESSAGE.HELLO, protocol: PROTOCOL, session: 's', context: root, state: null })
+      await settle()
+      expect(result.current.sight.at).toBe('reading')
+      expect(coverFor(result.current, { epic: true })).toBeNull()
+      expect(Stream.made).toHaveLength(1)
+      return { post, root, result }
+    }],
+    ["When I visit Login and return to Root", async ({ post, root, result }) => {
+      const space = { id: 'login', path: [{ id: 'auth', name: 'Auth' }, { id: 'login', name: 'Login' }] }
+      post({ type: MESSAGE.CONTEXT, protocol: PROTOCOL, ...root, scope: 'epic', epic: 'auth', space })
+      expect(result.current.space).toEqual(['auth', 'login'])
+      post({ type: MESSAGE.CONTEXT, protocol: PROTOCOL, ...root })
+      await settle()
+      return result
+    }],
+    ["Then the paper stays uncovered and receives changes through the original stream", async (result) => {
+      expect(result.current.space).toEqual([])
+      expect(coverFor(result.current, { epic: true })).toBeNull()
+      expect(Stream.made).toHaveLength(1)
+      expect(Stream.made[0]!.closed).toBe(false)
+      tag = 't2'
+      await act(async () => Stream.made[0]!.send('changed', { tag }))
+      await settle()
+      expect(changesAsked()).toHaveLength(2)
+      expect(changesAsked()[1]!.searchParams.get('since')).toBe('t1')
+    }],
+  )
 
   test('an hour of a quiet stream is still one ask', async () => {
     streams.EventSource = Stream as unknown as typeof EventSource
