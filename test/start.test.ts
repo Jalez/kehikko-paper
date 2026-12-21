@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -95,15 +96,23 @@ describe('starting from a folder', () => {
     return dir
   }
 
-  test('the class, the figures and the source are copied; build litter, dot-folders and symlinks are not', () => {
-    const dir = template()
-    const started = startPaper('my-paper', project, { folder: dir })
-    expect(started.ok).toBe(true)
-    expect(readdirSync(paperDir('my-paper')).sort()).toEqual(['figures', 'main.tex', 'venue.cls'])
-    expect(readFileSync(join(paperDir('my-paper'), 'figures', 'logo.png'))).toEqual(Buffer.from([1, 2, 3]))
-    /* The folder pointed at is read and never written. */
-    expect(readdirSync(dir).sort()).toEqual(['.git', 'figures', 'link.txt', 'main.aux', 'main.synctex.gz', 'main.tex', 'venue.cls'])
-  })
+  journey('UC-PAPER-1',
+    ["Given a venue folder includes figures and build files", async () => {
+      const dir = template()
+      return dir
+    }],
+    ["When I start a paper from that folder", async (dir) => {
+      const started = startPaper('my-paper', project, { folder: dir })
+      return { dir, started }
+    }],
+    ["Then only the class, source and figures are copied", async ({ dir, started }) => {
+      expect(started.ok).toBe(true)
+      expect(readdirSync(paperDir('my-paper')).sort()).toEqual(['figures', 'main.tex', 'venue.cls'])
+      expect(readFileSync(join(paperDir('my-paper'), 'figures', 'logo.png'))).toEqual(Buffer.from([1, 2, 3]))
+      /* The folder pointed at is read and never written. */
+      expect(readdirSync(dir).sort()).toEqual(['.git', 'figures', 'link.txt', 'main.aux', 'main.synctex.gz', 'main.tex', 'venue.cls'])
+    }],
+  )
 
   test('with no main.tex, the ONE .tex that has a \\documentclass becomes it', () => {
     const dir = join(root, 'single')
@@ -290,3 +299,21 @@ describe('a file pulled in only inside \\IfFileExists', () => {
     expect(asked).toEqual(['a'])
   })
 })
+
+journey('UC-PAPER-21',
+  ['Given I choose a paper with separate sections', async () => {
+    const template = templateList().find(item => item.id === 'parts')
+    expect(template).toBeDefined()
+    return template!.id
+  }],
+  ['When I start it and try to replace it with an article', async template => {
+    expect(startPaper('draft', project, { template }).ok).toBe(true)
+    return startPaper('draft', project, { template: 'article' })
+  }],
+  ['Then the original outline and bibliography remain', async replacement => {
+    expect(replacement.ok).toBe(false)
+    expect(readPaper('draft', project)!.outline.map(item => item.text))
+      .toEqual(['Introduction', 'Method', 'Results', 'Discussion'])
+    expect(existsSync(join(paperDir('draft'), 'references.bib'))).toBe(true)
+  }],
+)

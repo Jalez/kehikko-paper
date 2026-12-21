@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -116,20 +117,28 @@ describe('declining, kept with the decision', () => {
     expect(listed()).toMatch(/state: declined by the author at \S+\tno reason given/)
   })
 
-  test('with a reason: kept with who and when, survives a restart, and list_proposals says it as data', () => {
-    const id = idOf(suggest('tpyo', 'typo'))
-    decline(id, '  The misspelling is a quote from the source; keep it.  ')
-    restartProposals()
-    expect(declinedNow()[0]!.reason).toBe('The misspelling is a quote from the source; keep it.')
-    expect(listed()).toContain('reason: "The misspelling is a quote from the source; keep it."')
-    const kept = JSON.parse(
-      readFileSync(join(paperState(project, 'a-paper'), 'suggestions.json'), 'utf8'),
-    ) as { outcomes: { id: string; declinedReason?: string; declinedBy?: string; declinedAt?: number }[] }
-    const outcome = kept.outcomes.find((o) => o.id === id)!
-    expect(outcome.declinedReason).toBe('The misspelling is a quote from the source; keep it.')
-    expect(outcome.declinedBy).toBe('author')
-    expect(typeof outcome.declinedAt).toBe('number')
-  })
+  journey('UC-PAPER-17',
+    ["Given a suggestion changes a quoted misspelling", async () => {
+      const id = idOf(suggest('tpyo', 'typo'))
+      return id
+    }],
+    ["When I decline with a reason and restart", async (id) => {
+      decline(id, '  The misspelling is a quote from the source; keep it.  ')
+      restartProposals()
+      return id
+    }],
+    ["Then the agent can read my reason and the decision keeps its author and date", async (id) => {
+      expect(declinedNow()[0]!.reason).toBe('The misspelling is a quote from the source; keep it.')
+      expect(listed()).toContain('reason: "The misspelling is a quote from the source; keep it."')
+      const kept = JSON.parse(
+        readFileSync(join(paperState(project, 'a-paper'), 'suggestions.json'), 'utf8'),
+      ) as { outcomes: { id: string; declinedReason?: string; declinedBy?: string; declinedAt?: number }[] }
+      const outcome = kept.outcomes.find((o) => o.id === id)!
+      expect(outcome.declinedReason).toBe('The misspelling is a quote from the source; keep it.')
+      expect(outcome.declinedBy).toBe('author')
+      expect(typeof outcome.declinedAt).toBe('number')
+    }],
+  )
 
   test('the reason can be added afterwards, changed, and cleared, while it is listed', () => {
     const id = idOf(suggest('tpyo', 'typo'))

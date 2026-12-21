@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
@@ -138,30 +139,36 @@ describe('no compiler on this machine', () => {
     expect(calls.every((one) => one.method === 'GET' && one.path === '/api/toolchain')).toBe(true)
   })
 
-  test('the press starts it, with the page’s ticket; while it runs there is progress and Cancel, and no second button', async () => {
-    render(<CompilerOffer build={noEngine} onInstalled={() => {}} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Install the compiler/ }))
-    await waitFor(() => expect(offer()?.getAttribute('data-compiler-offer')).toBe('installing'))
-    expect(posts()).toHaveLength(1)
-    expect(posts()[0]!.path).toBe('/api/toolchain/install')
-    expect(posts()[0]!.body!.pieces).toEqual(['tectonic', 'biber'])
-    /* In the header every module uses, and not in the body. */
-    expect(posts()[0]!.ticket).not.toBeNull()
-    expect('ticket' in posts()[0]!.body!).toBe(false)
-    expect(screen.queryByRole('button', { name: /Install the compiler/ })).toBeNull()
+  journey('UC-PAPER-6',
+    ["Given the compiler offer is visible", async () => {
+      render(<CompilerOffer build={noEngine} onInstalled={() => {}} />)
+    }],
+    ["When I choose Install", async () => {
+      fireEvent.click(await screen.findByRole('button', { name: /Install the compiler/ }))
+    }],
+    ["Then I see progress and can cancel the download", async () => {
+      await waitFor(() => expect(offer()?.getAttribute('data-compiler-offer')).toBe('installing'))
+      expect(posts()).toHaveLength(1)
+      expect(posts()[0]!.path).toBe('/api/toolchain/install')
+      expect(posts()[0]!.body!.pieces).toEqual(['tectonic', 'biber'])
+      /* In the header every module uses, and not in the body. */
+      expect(posts()[0]!.ticket).not.toBeNull()
+      expect('ticket' in posts()[0]!.body!).toBe(false)
+      expect(screen.queryByRole('button', { name: /Install the compiler/ })).toBeNull()
 
-    state = { ...state, received: 34_000_000 }
-    push()
-    await waitFor(() => expect(offer()!.textContent).toContain('34 of 111 MB'))
-    const bar = screen.getByLabelText('Download progress') as HTMLProgressElement
-    expect(bar.getAttribute('value')).toBe('34000000')
-    expect(bar.getAttribute('max')).toBe('111087100')
+      state = { ...state, received: 34_000_000 }
+      push()
+      await waitFor(() => expect(offer()!.textContent).toContain('34 of 111 MB'))
+      const bar = screen.getByLabelText('Download progress') as HTMLProgressElement
+      expect(bar.getAttribute('value')).toBe('34000000')
+      expect(bar.getAttribute('max')).toBe('111087100')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(offer()?.getAttribute('data-compiler-offer')).toBe('offer'))
-    expect(posts().map((one) => one.path)).toEqual(['/api/toolchain/install', '/api/toolchain/cancel'])
-    expect(document.querySelector('[data-install-error]')).toBeNull()
-  })
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(offer()?.getAttribute('data-compiler-offer')).toBe('offer'))
+      expect(posts().map((one) => one.path)).toEqual(['/api/toolchain/install', '/api/toolchain/cancel'])
+      expect(document.querySelector('[data-install-error]')).toBeNull()
+    }],
+  )
 
   test('while it runs nothing is asked on a clock: one stream says how it goes, and closes when it ends', async () => {
     const intervals: unknown[] = []

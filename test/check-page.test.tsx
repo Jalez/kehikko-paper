@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 
@@ -91,23 +92,31 @@ const open = async (...ids: string[]) => {
 const box = (id: string) => document.querySelector<HTMLTextAreaElement>(`[data-sugg-edit="${id}"]`)
 
 describe('beside the buttons', () => {
-  test('each says whether the paper compiles with it, in words, at every place of a group', async () => {
-    on()
-    const bad = propose(HEADING, CUT)
-    const fine = propose('said plainly', 'said clearly')
-    const a = propose('One point', 'One thing', { group: 'g' })
-    const b = propose('a tpyo', 'a typo', { group: 'g' })
-    await settled(bad.id, fine.id, a.id)
-    await open(bad.id, fine.id, a.id, b.id)
-    expect(said(bad.id).hidden).toBe(false)
-    expect(said(bad.id).textContent).toBe('The paper compiles now and would not with this change. First error: main.tex, line 3: Paragraph ended before \\@ssect was complete.')
-    expect(word(bad.id)).toBe('Accept change (would not compile)')
-    expect(button(bad.id, ACCEPT).getAttribute('aria-label')).toStartWith('Accept change (would not compile)')
-    for (const id of [fine.id, a.id, b.id]) {
-      expect(said(id).textContent).toBe('Compiles.')
-      expect(word(id)).toBe('Accept change')
-    }
-  })
+  journey('UC-PAPER-14',
+    ["Given some suggestions compile and one breaks a heading", async () => {
+      on()
+      const bad = propose(HEADING, CUT)
+      const fine = propose('said plainly', 'said clearly')
+      const a = propose('One point', 'One thing', { group: 'g' })
+      const b = propose('a tpyo', 'a typo', { group: 'g' })
+      await settled(bad.id, fine.id, a.id)
+      return { bad, fine, a, b }
+    }],
+    ["When I open their review tags", async ({ bad, fine, a, b }) => {
+      await open(bad.id, fine.id, a.id, b.id)
+      return { bad, fine, a, b }
+    }],
+    ["Then the broken change names its first error and the others say they compile", async ({ bad, fine, a, b }) => {
+      expect(said(bad.id).hidden).toBe(false)
+      expect(said(bad.id).textContent).toBe('The paper compiles now and would not with this change. First error: main.tex, line 3: Paragraph ended before \\@ssect was complete.')
+      expect(word(bad.id)).toBe('Accept change (would not compile)')
+      expect(button(bad.id, ACCEPT).getAttribute('aria-label')).toStartWith('Accept change (would not compile)')
+      for (const id of [fine.id, a.id, b.id]) {
+        expect(said(id).textContent).toBe('Compiles.')
+        expect(word(id)).toBe('Accept change')
+      }
+    }],
+  )
 
   test('what is not known yet says so, and is said when it is; a reason being written is not taken away by it', async () => {
     const one = propose(HEADING, CUT)

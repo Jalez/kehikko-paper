@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -78,16 +79,24 @@ describe('find in the PDF', () => {
     search.close()
   })
 
-  test('next and previous move through the sheets, and wrap', () => {
-    const root = paper('')
-    const search = pageFind(() => {}, { root, visible: () => true, highlights: false })
-    const { total } = search.run(WORD, options, 'first')
-    expect(search.run(WORD, options, 'next')).toEqual({ total, current: 2 })
-    expect(search.run(WORD, options, 'prev')).toEqual({ total, current: 1 })
-    expect(search.run(WORD, options, 'prev')).toEqual({ total, current: total })
-    expect(root.querySelectorAll('[data-current]')).toHaveLength(1)
-    search.close()
-  })
+  journey('UC-PAPER-9',
+    ["Given the PDF has searchable sheets", async () => {
+      const root = paper('')
+      const search = pageFind(() => {}, { root, visible: () => true, highlights: false })
+      return { root, search }
+    }],
+    ["When I search for a repeated word", async ({ root, search }) => {
+      const { total } = search.run(WORD, options, 'first')
+      return { root, search, total }
+    }],
+    ["Then next and previous wrap with one current result", async ({ root, search, total }) => {
+      expect(search.run(WORD, options, 'next')).toEqual({ total, current: 2 })
+      expect(search.run(WORD, options, 'prev')).toEqual({ total, current: 1 })
+      expect(search.run(WORD, options, 'prev')).toEqual({ total, current: total })
+      expect(root.querySelectorAll('[data-current]')).toHaveLength(1)
+      search.close()
+    }],
+  )
 
   test('close clears every mark and leaves the layers as pdf.js laid them', () => {
     const root = paper('')

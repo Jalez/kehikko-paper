@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Passage } from 'kehikot-module-protocol'
@@ -225,17 +226,24 @@ describe('a project paper without a Root section', () => {
     expect(screen.queryByText(/Opening main.tex/)).toBeNull()
   }
 
-  test('opens the frame, follows a child and returns to the frame, offering to start only a missing child', async () => {
-    const view = render(<Tree space={[]} />)
-    await showing(frame)
-    view.rerender(<Tree space={['example']} />)
-    await showing(section)
-    view.rerender(<Tree space={[]} />)
-    await showing(frame)
-    view.rerender(<Tree space={['empty']} />)
-    expect(await screen.findByText('Start its section')).toBeTruthy()
-    expect(calls.some((call) => call.path === '/api/source' && call.query.get('file') === 'main.tex')).toBe(false)
-  })
+  journey('UC-PAPER-2',
+    ["Given Root shows the paper frame", async () => {
+      const view = render(<Tree space={[]} />)
+      await showing(frame)
+      return view
+    }],
+    ["When I visit a section, return and visit an empty space", async (view) => {
+      view.rerender(<Tree space={['example']} />)
+      await showing(section)
+      view.rerender(<Tree space={[]} />)
+      await showing(frame)
+      view.rerender(<Tree space={['empty']} />)
+    }],
+    ["Then I can start the missing section", async () => {
+      expect(await screen.findByText('Start its section')).toBeTruthy()
+      expect(calls.some((call) => call.path === '/api/source' && call.query.get('file') === 'main.tex')).toBe(false)
+    }],
+  )
 
   for (const saved of [child, 'main.tex']) {
     test('opens Root with a saved selection of ' + saved, async () => {
@@ -283,15 +291,22 @@ describe('opening a paper', () => {
     expect(document.querySelector('[data-build]')!.getAttribute('title')).toBeNull()
   })
 
-  test('no engine: the source is still editable and the page says how to get one', async () => {
-    engine = null
-    const editor = await open()
-    expect(editor.value).toBe(MAIN)
-    expect(await screen.findByText(/brew install tectonic/)).toBeDefined()
-    expect(posted('/api/compile')).toHaveLength(0)
-    fireEvent.change(editor, { target: { value: MAIN.replace('tpyo', 'typo') } })
-    await waitFor(() => expect(disk['main.tex']).toContain('typo'))
-  })
+  journey('UC-PAPER-5',
+    ["Given there is no engine", async () => {
+      engine = null
+    }],
+    ["When I open the paper", async () => {
+      const editor = await open()
+      return editor
+    }],
+    ["Then I see installation guidance and can save edits", async (editor) => {
+      expect(editor.value).toBe(MAIN)
+      expect(await screen.findByText(/brew install tectonic/)).toBeDefined()
+      expect(posted('/api/compile')).toHaveLength(0)
+      fireEvent.change(editor, { target: { value: MAIN.replace('tpyo', 'typo') } })
+      await waitFor(() => expect(disk['main.tex']).toContain('typo'))
+    }],
+  )
 })
 
 class WatchStream {
@@ -320,38 +335,54 @@ let news = 0
 const arrives = () => act(() => WatchStream.open.filter((one) => one.url.startsWith('/api/watch')).forEach((one) => one.send('changed', { tag: `news-${(news += 1)}` })))
 
 describe('saving', () => {
-  test('typing saves the whole file against the hash it was read at, then compiles', async () => {
-    const editor = await open()
-    await waitFor(() => expect(posted('/api/compile')).toHaveLength(1))
-    const next = MAIN.replace('tpyo', 'typo')
-    fireEvent.change(editor, { target: { value: next } })
-    await waitFor(() => expect(posted('/api/file')).toHaveLength(1))
-    expect(posted('/api/file')[0]!.body).toMatchObject({ file: 'main.tex', text: next, was: hashOf(MAIN) })
-    expect(disk['main.tex']).toBe(next)
-    await waitFor(() => expect(posted('/api/compile')).toHaveLength(2))
-    await waitFor(() => expect(document.querySelector('[data-save]')?.getAttribute('data-save')).toBe('saved'))
+  journey('UC-PAPER-3',
+    ["Given the first preview has been requested", async () => {
+      const editor = await open()
+      await waitFor(() => expect(posted('/api/compile')).toHaveLength(1))
+      return editor
+    }],
+    ["When I correct a typo", async (editor) => {
+      const next = MAIN.replace('tpyo', 'typo')
+      fireEvent.change(editor, { target: { value: next } })
+      return { editor, next }
+    }],
+    ["Then the file saves, the PDF rebuilds and my next edit uses the saved revision", async ({ editor, next }) => {
+      await waitFor(() => expect(posted('/api/file')).toHaveLength(1))
+      expect(posted('/api/file')[0]!.body).toMatchObject({ file: 'main.tex', text: next, was: hashOf(MAIN) })
+      expect(disk['main.tex']).toBe(next)
+      await waitFor(() => expect(posted('/api/compile')).toHaveLength(2))
+      await waitFor(() => expect(document.querySelector('[data-save]')?.getAttribute('data-save')).toBe('saved'))
 
-    /* The second save is measured against the hash the FIRST one produced. */
-    fireEvent.change(editor, { target: { value: next.replace('Fin', 'The end') } })
-    await waitFor(() => expect(posted('/api/file')).toHaveLength(2))
-    expect(posted('/api/file')[1]!.body!.was).toBe(hashOf(next))
-  })
+      /* The second save is measured against the hash the FIRST one produced. */
+      fireEvent.change(editor, { target: { value: next.replace('Fin', 'The end') } })
+      await waitFor(() => expect(posted('/api/file')).toHaveLength(2))
+      expect(posted('/api/file')[1]!.body!.was).toBe(hashOf(next))
+    }],
+  )
 
-  test('a file that moved on disk while it was being edited is not overwritten; a person chooses', async () => {
-    const editor = await open()
-    /* The same line, so what each changed touches: not mergeable. */
-    const theirs = MAIN.replace('tpyo', 'typo, as somebody else has it')
-    disk['main.tex'] = theirs
-    fireEvent.change(editor, { target: { value: MAIN.replace('tpyo', 'typo') } })
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('changed on disk')
-    expect(disk['main.tex']).toBe(theirs)
+  journey('UC-PAPER-4',
+    ["Given another writer changed the same line", async () => {
+      const editor = await open()
+      /* The same line, so what each changed touches: not mergeable. */
+      const theirs = MAIN.replace('tpyo', 'typo, as somebody else has it')
+      disk['main.tex'] = theirs
+      return { editor, theirs }
+    }],
+    ["When I type my correction", async ({ editor, theirs }) => {
+      fireEvent.change(editor, { target: { value: MAIN.replace('tpyo', 'typo') } })
+      return theirs
+    }],
+    ["Then I can take the disk version without losing their change", async (theirs) => {
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toContain('changed on disk')
+      expect(disk['main.tex']).toBe(theirs)
 
-    fireEvent.click(screen.getByRole('button', { name: /Take the disk/ }))
-    await waitFor(() => expect((screen.getByLabelText('LaTeX source') as HTMLTextAreaElement).value).toBe(theirs))
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(disk['main.tex']).toBe(theirs)
-  })
+      fireEvent.click(screen.getByRole('button', { name: /Take the disk/ }))
+      await waitFor(() => expect((screen.getByLabelText('LaTeX source') as HTMLTextAreaElement).value).toBe(theirs))
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(disk['main.tex']).toBe(theirs)
+    }],
+  )
 
   test('changes to other lines, made in both places, are both kept: nothing typed is lost and nothing on disk is overwritten', async () => {
     const editor = await open()
@@ -502,24 +533,31 @@ describe('this app’s own server, stopped', () => {
 })
 
 describe('between the source and the PDF', () => {
-  test('a selection asks where its LINES came out and hands the rectangles, with the passage they are a hint for, to the preview; the PDF is not turned to it', async () => {
-    built = 'kept'
-    await open()
-    await waitFor(() => expect(lastEditor).not.toBeNull())
-    const from = MAIN.indexOf('tpyo')
-    lastEditor!.onSelect({ from, to: from + 4 })
-    await waitFor(() => expect(calls.some((one) => one.path === '/api/sync' && one.query.get('line') === '4')).toBe(true))
-    const asked = calls.find((one) => one.path === '/api/sync' && one.query.get('line') === '4')!
-    expect(asked.query.get('file')).toBe('main.tex')
-    expect(asked.query.get('to')).toBe('4')
-    await waitFor(() => expect(lastPreview!.marks).toHaveLength(1))
-    expect(lastPreview!.marks[0]).toMatchObject({ source: { text: MAIN, from, to: from + 4 }, rects: [{ page: 2, x: 10, y: 20, w: 30, h: 8 }] })
-    /* Marked, not gone to (2.26.4): a click or a drag in the source moves nothing in either pane. Show in PDF does. */
-    await new Promise((done) => setTimeout(done, 40))
-    expect(lastPreview!.reveal).toBeNull()
-    press('reveal')
-    await waitFor(() => expect(lastPreview!.reveal).not.toBeNull())
-  })
+  journey('UC-PAPER-7',
+    ["Given a current PDF is open", async () => {
+      built = 'kept'
+      await open()
+      await waitFor(() => expect(lastEditor).not.toBeNull())
+    }],
+    ["When I select the typo", async () => {
+      const from = MAIN.indexOf('tpyo')
+      lastEditor!.onSelect({ from, to: from + 4 })
+      return from
+    }],
+    ["Then the preview marks it and waits for Show in PDF before moving", async (from) => {
+      await waitFor(() => expect(calls.some((one) => one.path === '/api/sync' && one.query.get('line') === '4')).toBe(true))
+      const asked = calls.find((one) => one.path === '/api/sync' && one.query.get('line') === '4')!
+      expect(asked.query.get('file')).toBe('main.tex')
+      expect(asked.query.get('to')).toBe('4')
+      await waitFor(() => expect(lastPreview!.marks).toHaveLength(1))
+      expect(lastPreview!.marks[0]).toMatchObject({ source: { text: MAIN, from, to: from + 4 }, rects: [{ page: 2, x: 10, y: 20, w: 30, h: 8 }] })
+      /* Marked, not gone to (2.26.4): a click or a drag in the source moves nothing in either pane. Show in PDF does. */
+      await new Promise((done) => setTimeout(done, 40))
+      expect(lastPreview!.reveal).toBeNull()
+      press('reveal')
+      await waitFor(() => expect(lastPreview!.reveal).not.toBeNull())
+    }],
+  )
 
   test('with only a caret, the passage is the line it is on', async () => {
     built = 'kept'
@@ -534,15 +572,21 @@ describe('between the source and the PDF', () => {
     expect(MAIN.slice(passage.from, passage.to)).toContain('tpyo')
   })
 
-  test('a press on the PDF asks which line it came from and takes the editor to the word', async () => {
-    built = 'kept'
-    await open()
-    await waitFor(() => expect(lastPreview).not.toBeNull())
-    lastPreview!.onPoint({ page: 2, x: 100.5, y: 200.25, word: 'Fin' })
-    await waitFor(() => expect(calls.some((one) => one.path === '/api/sync' && one.query.get('page') === '2')).toBe(true))
-    const at = MAIN.indexOf('Fin')
-    await waitFor(() => expect(screen.getByLabelText('LaTeX source').getAttribute('data-jump')).toBe(`${at}-${at + 3}`))
-  })
+  journey('UC-PAPER-8',
+    ["Given the preview is ready", async () => {
+      built = 'kept'
+      await open()
+      await waitFor(() => expect(lastPreview).not.toBeNull())
+    }],
+    ["When I press Fin on page two", async () => {
+      lastPreview!.onPoint({ page: 2, x: 100.5, y: 200.25, word: 'Fin' })
+    }],
+    ["Then the editor selects that word", async () => {
+      await waitFor(() => expect(calls.some((one) => one.path === '/api/sync' && one.query.get('page') === '2')).toBe(true))
+      const at = MAIN.indexOf('Fin')
+      await waitFor(() => expect(screen.getByLabelText('LaTeX source').getAttribute('data-jump')).toBe(`${at}-${at + 3}`))
+    }],
+  )
 
   test('a press on the PDF leaves the PDF tab in front; a double press turns to the source', async () => {
     built = 'kept'
@@ -679,38 +723,50 @@ describe('a suggested change', () => {
     expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull()
   })
 
-  test('Accept and Reject are the header’s, act on the one walked to, and each is one post naming the decision', async () => {
-    proposals = [suggestion(), { ...suggestion(), id: 'p2', asked: { find: 'with a tpyo in', replace: 'with a typo in!' }, why: 'Another.' }]
-    await open()
-    await waiting(2)
-    expect(row('sg-accept')!.disabled).toBe(true)
-    press('sg-next')
-    await waitFor(() => expect(row('sg-accept')!.disabled).toBe(false))
-    expect(row('sg-next')!.textContent).toContain('1 of 2')
-    press('sg-reject')
-    await waitFor(() => expect(posted('/api/proposal')).toHaveLength(1))
-    expect(posted('/api/proposal')[0]!.body).toMatchObject({ id: 'p1', decision: 'reject' })
-    /* After an answer the view moves to the next one that is left. */
-    await waitFor(() => expect(row('sg-accept')!.disabled).toBe(false))
-    press('sg-accept')
-    await waitFor(() => expect(posted('/api/proposal')).toHaveLength(2))
-    expect(posted('/api/proposal')[1]!.body).toMatchObject({ id: 'p2', decision: 'accept' })
-  })
+  journey('UC-PAPER-15',
+    ["Given two suggestions are waiting", async () => {
+      proposals = [suggestion(), { ...suggestion(), id: 'p2', asked: { find: 'with a tpyo in', replace: 'with a typo in!' }, why: 'Another.' }]
+      await open()
+      await waiting(2)
+      expect(row('sg-accept')!.disabled).toBe(true)
+    }],
+    ["When I walk to the first and reject it", async () => {
+      press('sg-next')
+      await waitFor(() => expect(row('sg-accept')!.disabled).toBe(false))
+      expect(row('sg-next')!.textContent).toContain('1 of 2')
+      press('sg-reject')
+    }],
+    ["Then I can accept the next and each answer names its suggestion", async () => {
+      await waitFor(() => expect(posted('/api/proposal')).toHaveLength(1))
+      expect(posted('/api/proposal')[0]!.body).toMatchObject({ id: 'p1', decision: 'reject' })
+      /* After an answer the view moves to the next one that is left. */
+      await waitFor(() => expect(row('sg-accept')!.disabled).toBe(false))
+      press('sg-accept')
+      await waitFor(() => expect(posted('/api/proposal')).toHaveLength(2))
+      expect(posted('/api/proposal')[1]!.body).toMatchObject({ id: 'p2', decision: 'accept' })
+    }],
+  )
 
-  test('Edit makes the proposed text the author’s, and Accept sends it', async () => {
-    proposals = [suggestion()]
-    await open()
-    await waiting()
-    press('sg-next')
-    await waitFor(() => expect(row('sg-edit')!.disabled).toBe(false))
-    press('sg-edit')
-    await waitFor(() => expect(lastEditor!.suggestions![0]!.editing).toBe(true))
-    lastEditor!.drafts!.set('p1', 'with a typing slip in')
-    expect(row('sg-accept')!.textContent).toContain('Accept my version')
-    press('sg-accept')
-    await waitFor(() => expect(posted('/api/proposal')).toHaveLength(1))
-    expect(posted('/api/proposal')[0]!.body).toMatchObject({ id: 'p1', decision: 'accept', replaces: { p1: 'with a typing slip in' } })
-  })
+  journey('UC-PAPER-16',
+    ["Given a suggestion is selected", async () => {
+      proposals = [suggestion()]
+      await open()
+      await waiting()
+      press('sg-next')
+      await waitFor(() => expect(row('sg-edit')!.disabled).toBe(false))
+    }],
+    ["When I edit the wording and accept", async () => {
+      press('sg-edit')
+      await waitFor(() => expect(lastEditor!.suggestions![0]!.editing).toBe(true))
+      lastEditor!.drafts!.set('p1', 'with a typing slip in')
+      expect(row('sg-accept')!.textContent).toContain('Accept my version')
+      press('sg-accept')
+    }],
+    ["Then my replacement is sent with the decision", async () => {
+      await waitFor(() => expect(posted('/api/proposal')).toHaveLength(1))
+      expect(posted('/api/proposal')[0]!.body).toMatchObject({ id: 'p1', decision: 'accept', replaces: { p1: 'with a typing slip in' } })
+    }],
+  )
 
   const second = () => {
     const from = Buffer.from(MAIN).indexOf('Fin')
@@ -1391,16 +1447,22 @@ describe('Enter and Escape on a suggestion the person pressed on', () => {
     expect(one('p2').current).toBe(false)
   })
 
-  test('the checkbox is the person’s: pressing it saves it, and under Auto accept it says why it is idle', async () => {
-    proposals = [first()]
-    await open()
-    await waiting(1)
-    press('jump', false)
-    await waitFor(() => expect(posted('/api/review')[0]!.body).toMatchObject({ action: 'jump', on: false }))
-    press('auto', true)
-    await waitFor(() => expect(posted('/api/review').at(-1)!.body).toMatchObject({ action: 'auto', on: true }))
-    await waitFor(() => expect(String(row('jump')!.textContent)).toContain('Auto accept is on'))
-  })
+  journey('UC-PAPER-20',
+    ["Given a suggestion is waiting", async () => {
+      proposals = [first()]
+      await open()
+      await waiting(1)
+    }],
+    ["When I disable Jump and enable Auto accept", async () => {
+      press('jump', false)
+      await waitFor(() => expect(posted('/api/review')[0]!.body).toMatchObject({ action: 'jump', on: false }))
+      press('auto', true)
+    }],
+    ["Then the new setting saves and Jump explains why it is idle", async () => {
+      await waitFor(() => expect(posted('/api/review').at(-1)!.body).toMatchObject({ action: 'auto', on: true }))
+      await waitFor(() => expect(String(row('jump')!.textContent)).toContain('Auto accept is on'))
+    }],
+  )
 
   test('Escape cancels the armed one and leaves the source untouched', async () => {
     proposals = [first()]
