@@ -75,8 +75,6 @@ export interface Landed {
   published?: boolean
 }
 
-const MAIN = 'main.tex'
-
 /**
  * What somebody typed and this page has not yet saved, kept across a reload of
  * the page itself.
@@ -133,7 +131,8 @@ export function useSource({
      during it — and this is the tick that redraws when one changes. */
   const [rev, setTick] = useState(0)
   const redraw = useCallback(() => setTick((n) => n + 1), [])
-  const [file, setFile] = useState<string>(MAIN)
+  const main = paper?.files[0] ?? 'main.tex'
+  const [file, setFile] = useState<string>(main)
   const [conflict, setConflict] = useState<Conflict | null>(null)
   const [failure, setFailure] = useState('')
   const [saving, setSaving] = useState(false)
@@ -173,17 +172,17 @@ export function useSource({
     loading.current = new Set()
   }
   useEffect(() => {
-    setFile(MAIN)
+    setFile(main)
     setConflict(null)
     setFailure('')
-  }, [epic])
+  }, [epic, main])
 
   /* A file the paper stopped naming — its `\input` was deleted — cannot stay
      open: the write door refuses a file the paper does not name. */
-  const files = paper ? filesOf(paper).join('\n') : null
+  const listed = paper !== null && filesOf(paper).includes(file)
   useEffect(() => {
-    if (files !== null && !files.split('\n').includes(file)) setFile(MAIN)
-  }, [files, file])
+    if (!listed) setFile(main)
+  }, [listed, main, file])
 
   const read = useCallback(
     async (name: string): Promise<{ text: string; hash: string; eol: Eol } | null> => {
@@ -237,8 +236,8 @@ export function useSource({
     [epic, read, redraw, hold, saveDelay],
   )
   useEffect(() => {
-    load(file)
-  }, [load, file])
+    if (listed) load(file)
+  }, [load, file, listed])
 
   const saveNow = useCallback(
     async (name: string): Promise<boolean> => {

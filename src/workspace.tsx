@@ -184,6 +184,7 @@ export function Workspace({
   /** How long a selection has to hold still before the PDF is asked where it is. */
   settle?: number
 }) {
+  const frame = paper.files[0] ?? MAIN_FILE
   const theme = useTheme()
   const { build, part, compiling, compile, compilePart, seePart, refresh } = useBuild(paper.epic)
   const { setPaper, setProposals, setSaid, request, askAgain } = wire
@@ -313,7 +314,7 @@ export function Workspace({
        the continuous column the person scrolls from the chapter they were in
        up into the one before it, and that is where they were. Any file that
        could be opened under the same pick is put back there. */
-    const opening = next ?? MAIN_FILE
+    const opening = next ?? frame
     const shown = anchor !== null && (anchor.file === opening || fileOnOpening(focusRef.current, paper.files, anchor.file) === anchor.file)
     const own = anchor && shown ? spotWas(standingIn(), paper.epic, anchor.file) : null
     if (anchor && own && own.hash === paper.hashes[anchor.file]) {
@@ -332,7 +333,7 @@ export function Workspace({
       return
     }
     if (anchor) forgetAnchor(standingIn(), paper.epic)
-    const spot = was && was.file === (next ?? MAIN_FILE) ? spotWas(standingIn(), paper.epic, was.file) : null
+    const spot = was && was.file === (next ?? frame) ? spotWas(standingIn(), paper.epic, was.file) : null
     if (!was || !spot || spot.hash !== paper.hashes[was.file]) return
     if (spot.top !== null) scrolled.current = { file: was.file, top: spot.top, past: spot.past }
     setGoing({ file: was.file, bytes: { from: spot.from, to: spot.to }, top: spot.top, past: spot.past, select: true, focus: false })
@@ -344,7 +345,8 @@ export function Workspace({
      ticked: the ref holds what was ticked when this last ran, so a re-render,
      a re-read of the paper or a save never moves the editor, and neither does
      opening a paper (that is the effect above). */
-  const ticks = ticksOf(parts)
+  const space = wire.space?.join('/') ?? ''
+  const ticks = space ? JSON.stringify([space, ticksOf(parts)]) : ticksOf(parts)
   /* How far down the PDF was, read while drawing and before anything can have
      been written over it; only under the ticks it was scrolled under, since
      the same number of points down a different set of sheets is another page. */
@@ -377,7 +379,7 @@ export function Workspace({
        return below, for that case and for a file kept open under unsaved text. */
     setAdopted(false)
     sayAgain((n) => n + 1)
-    const next = fileAfterTicks(focusRef.current, file, midEdit)
+    const next = fileAfterTicks(focusRef.current, file, midEdit, frame)
     if (next === null) return
     setOnPassage(false)
     notice(null)
@@ -1358,7 +1360,7 @@ export function Workspace({
   const [showLog, setShowLog] = useState(false)
 
   /* Of the PDF on screen. A part's own is of its own files and `main.tex`: another chapter edited since is not in it to be behind. */
-  const stale = onPart ? [MAIN_FILE, ...partDrawn.covered].some((one) => partDrawn.pdf.hashes[one] !== onDisk[one]) : wholeStale
+  const stale = onPart ? [frame, ...partDrawn.covered].some((one) => partDrawn.pdf.hashes[one] !== onDisk[one]) : wholeStale
   const pdfUrl = build?.pdf ? apiUrl('/api/pdf', { epic: paper.epic, build: build.pdf.id }) : null
   const partUrl = partDrawn ? apiUrl('/api/pdf', { epic: paper.epic, part: partDrawn.key, build: partDrawn.pdf.id }) : null
   /* A pick that cannot be compiled on its own draws no page — `cannot` is said instead — until a mark calls the whole paper. */
@@ -1564,7 +1566,7 @@ export function Workspace({
   const jumps = useMemo(() => jumpsOf(listed, sections), [listed, sections])
   /* The way back, drawn only where it is the way back: nothing is picked, and
      a press on the PDF or a section has taken the editor into another file. */
-  const awayFromMain = focus === null && file !== MAIN_FILE && paper.files.includes(MAIN_FILE)
+  const awayFromMain = focus === null && file !== frame && paper.files.includes(frame)
 
   /* ---- The column: every file shown, one after another ------------------- */
 
@@ -1593,14 +1595,13 @@ export function Workspace({
        walk, the Inbox and Accept all, and in sight only for the moment Next suggestion had it in hand. */
     return wanted.filter((one) => {
       const by = pulls[one]?.by
-      return by === undefined || by === MAIN_FILE || !inList.has(by) || one === file || dirtyFiles.includes(one) || waitedOn.has(one)
+      return by === undefined || by === frame || !inList.has(by) || one === file || dirtyFiles.includes(one) || waitedOn.has(one)
     })
   })()
-  /* A space on the tree whose own section is not there yet: offered to start, the same at every depth. Root's
-     section is offered too; Root shows the whole paper, so it is offered only when Root has none. */
-  const unstarted = paper.epic === PROJECT_PAPER && wire.space !== undefined && !paper.files.some((file) => {
+  /* Root already has the frame. Only a child needs a section to start writing. */
+  const unstarted = paper.epic === PROJECT_PAPER && space !== '' && !paper.files.some((file) => {
     const at = spaceOfKehikotPath(file)
-    return at !== null && at.rest === SECTION_FILE && at.ids.join('/') === (wire.space ?? []).join('/')
+    return at !== null && at.rest === SECTION_FILE && at.ids.join('/') === space
   })
   const columnKey = columnFiles.join('\n')
   const regions: ColumnRegion[] = columnFiles.map((name) => ({
@@ -2415,7 +2416,7 @@ export function Workspace({
     ? JSON.stringify(
         footerItems({
           file,
-          main: awayFromMain ? MAIN_FILE : null,
+          main: awayFromMain ? frame : null,
           saved: source.state === 'saving' ? 'saving' : source.state === 'dirty' ? 'dirty' : source.state === 'failed' ? 'failed' : 'clean',
           failure: source.conflict ? null : (source.failure ?? null),
           engine: build ? build.engine : undefined,
@@ -2496,7 +2497,7 @@ export function Workspace({
         label: `Compile failed${first.file ? ` in ${first.file}${first.line ? `:${first.line}` : ''}` : ''}: ${first.message}`.slice(0, 120),
         /* Broken: no PDF of this text until it is fixed. */
         priority: 'urgent',
-        place: place(first.file ?? MAIN_FILE),
+        place: place(first.file ?? frame),
         detail: first.message.slice(0, 200),
       })
     }
@@ -2504,7 +2505,6 @@ export function Workspace({
        while the list does (`clashesIn`). Root's, since the frame is: a place of Root names no parts. */
     const settle = paper.clashes ?? []
     if (settle.length) {
-      const frame = paper.files[0] ?? MAIN_FILE
       items.push({
         id: `settle:${paper.epic}`.slice(0, 128),
         state: 'attention',
@@ -2544,7 +2544,7 @@ export function Workspace({
     /* The footer's own: back to the file the paper starts from, beside the file it names. Previous and Next keep the header's ids. */
     if (place === 'footer' && item === 'main') {
       wandered()
-      openAt(MAIN_FILE)
+      openAt(frame)
       return
     }
     if (item === 'pane') {
@@ -2775,14 +2775,14 @@ export function Workspace({
                 size="container"
                 /* As tall as the words beside it: the line is one line of text and no taller for having this in it. */
                 className="h-4 shrink-0 px-1 text-[0.68rem]"
-                aria-label={`Back to ${MAIN_FILE}`}
-                title={`Back to ${MAIN_FILE}, the file the whole paper starts from`}
+                aria-label={`Back to ${frame}`}
+                title={`Back to ${frame}, the file the whole paper starts from`}
                 onClick={() => {
                   wandered()
-                  openAt(MAIN_FILE)
+                  openAt(frame)
                 }}
               >
-                ← {MAIN_FILE}
+                ← {frame}
               </Button>
             )}
             {!footed && (

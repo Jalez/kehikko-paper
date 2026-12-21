@@ -6,6 +6,8 @@ import { useMemo, useState } from 'react'
 
 import { parseLatex } from '../latex/parse.ts'
 import { standIn, streams } from '../src/api.ts'
+import { rememberPlace } from '../src/remembered.ts'
+import { PROJECT_PAPER } from '../src/lib/tree-paper.ts'
 import { App } from '../src/app.tsx'
 import type { EditorProps } from '../src/editor/source-editor.tsx'
 import type { PreviewProps } from '../src/pdf/pdf-view.tsx'
@@ -96,7 +98,10 @@ function serve(method: string, path: string, query: URLSearchParams, body: Recor
   /* 2.8.0: the page asks both in one (`/api/changes`); no tag, so every answer is news. */
   if (path === '/api/changes') return [200, { ...((serve(method, '/api/proposals', query, body))[1] as object), ...((serve(method, '/api/uncommitted', query, body))[1] as object), ok: true }]
   if (path === '/api/paper') return [200, { ok: true, paper: paperNow() }]
-  if (path === '/api/source') return [200, { ok: true, source: disk['main.tex'], hash: hashOf(disk['main.tex']!) }]
+  if (path === '/api/source') {
+    const source = disk[query.get('file') ?? 'main.tex']
+    return source === undefined ? [404, { ok: false }] : [200, { ok: true, source, hash: hashOf(source) }]
+  }
   if (path === '/api/build') return [200, { ok: true, build: buildNow() }]
   if (path === '/api/compile') {
     failed = failing
@@ -192,6 +197,54 @@ const open = async () => {
   const editor = (await screen.findByLabelText('LaTeX source')) as HTMLTextAreaElement
   return editor
 }
+
+describe('a project paper without a Root section', () => {
+  const frame = 'modules/paper/frame.tex'
+  const section = 'spaces/example/modules/paper/section.tex'
+  const child = 'spaces/example/modules/paper/main.tex'
+  const files = [frame, section, child]
+
+  function Tree({ space }: { space: string[] }) {
+    const wire = usePaper(false)
+    if (wire.sight.at !== 'reading') return null
+    const paper = { ...wire.sight.paper, epic: PROJECT_PAPER, files, hashes: Object.fromEntries(files.map((name) => [name, hashOf(disk[name]!)])) }
+    return <Workspace paper={paper} wire={{ ...wire, space }} editor={Textarea} preview={Stub} />
+  }
+
+  beforeEach(() => {
+    built = 'kept'
+    disk[frame] = 'Frame'
+    disk[section] = '\\input{main}'
+    disk[child] = 'Child'
+    localStorage.clear()
+  })
+
+  const showing = async (name: string) => {
+    await waitFor(() => expect((screen.queryByLabelText('LaTeX source') as HTMLTextAreaElement | null)?.value).toBe(disk[name]))
+    expect(screen.queryByText('Start its section')).toBeNull()
+    expect(screen.queryByText(/Opening main.tex/)).toBeNull()
+  }
+
+  test('opens the frame, follows a child and returns to the frame, offering to start only a missing child', async () => {
+    const view = render(<Tree space={[]} />)
+    await showing(frame)
+    view.rerender(<Tree space={['example']} />)
+    await showing(section)
+    view.rerender(<Tree space={[]} />)
+    await showing(frame)
+    view.rerender(<Tree space={['empty']} />)
+    expect(await screen.findByText('Start its section')).toBeTruthy()
+    expect(calls.some((call) => call.path === '/api/source' && call.query.get('file') === 'main.tex')).toBe(false)
+  })
+
+  for (const saved of [child, 'main.tex']) {
+    test('opens Root with a saved selection of ' + saved, async () => {
+      rememberPlace(PROJECT, PROJECT_PAPER, { file: saved, tab: 'source' })
+      render(<Tree space={[]} />)
+      await showing(saved === child ? child : frame)
+    })
+  }
+})
 
 describe('opening a paper', () => {
   test('the editor holds the file itself, and a compile is asked for because there is no PDF of it', async () => {

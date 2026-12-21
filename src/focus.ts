@@ -297,15 +297,15 @@ export function ticksOf(parts: readonly EpicPart[]): string {
  * And a focus that owns no file of the paper has nowhere to go to; the open
  * file stays, and the empty PDF pane says why nothing is in the focus.
  */
-export function fileAfterTicks(focus: Narrowed | null, open: string, midEdit: boolean): string | null {
+export function fileAfterTicks(focus: Narrowed | null, open: string, midEdit: boolean, main = MAIN_FILE): string | null {
   if (midEdit) return null
-  if (focus === null) return open === MAIN_FILE ? null : MAIN_FILE
+  if (focus === null) return open === main ? null : main
   if (focus.files.length === 0 || focus.files.includes(open)) return null
   return focus.files[0] ?? null
 }
 
 /**
- * The file a paper OPENS on — or null, for `main.tex`, where every paper starts.
+ * The file a paper OPENS on — or null for its first file (the frame on the tree).
  *
  * `was` is the file the person was in when this page was last on this paper
  * (`remembered.ts`), and it wins over starting on `main.tex`: a reload is not
@@ -318,7 +318,7 @@ export function fileAfterTicks(focus: Narrowed | null, open: string, midEdit: bo
 export function fileOnOpening(focus: Narrowed | null, files: readonly string[], was: string | null): string | null {
   if (was !== null && files.includes(was) && (focus === null || focus.files.length === 0 || focus.files.includes(was))) return was
   const first = focus?.files[0]
-  return first && !focus!.files.includes(MAIN_FILE) ? first : null
+  return first && !focus!.files.includes(files[0] ?? MAIN_FILE) ? first : null
 }
 
 /**
