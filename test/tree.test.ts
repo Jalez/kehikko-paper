@@ -69,6 +69,17 @@ describe('the one paper of a project on the tree', () => {
   put(join(paperFolder(project, ['auth', 'login', 'otp']), 'section.tex'), 'Codes, three spaces down.\n\n\\input{../../../../../../modules/notes/secret}\n')
   put(join(project, '.kehikot', 'modules', 'notes', 'secret.tex'), 'Not the paper.\n')
 
+  test('without a Root section the frame comes first and a child main stays qualified', () => {
+    const moved = onTree('no-root-section')
+    put(join(paperFolder(moved, []), 'frame.tex'), '\\documentclass{article}\\begin{document}\\end{document}')
+    put(join(paperFolder(moved, ['auth']), 'section.tex'), '\\input{main}')
+    put(join(paperFolder(moved, ['auth']), 'main.tex'), 'Child')
+    const child = 'spaces/auth/modules/paper/main.tex'
+    expect(readPaper(PROJECT_PAPER, moved)?.files).toEqual(['modules/paper/frame.tex', 'spaces/auth/modules/paper/section.tex', child])
+    expect(readSource(PROJECT_PAPER, child, moved)).toBe('Child')
+    expect(readSource(PROJECT_PAPER, 'main.tex', moved)).toBeNull()
+  })
+
   test('answers to one name wherever the person is, and is listed once', () => {
     expect(paperKey('auth', project)).toBe(PROJECT_PAPER)
     expect(paperKey(null, project)).toBe(PROJECT_PAPER)
