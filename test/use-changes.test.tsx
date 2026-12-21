@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, renderHook } from '@testing-library/react'
 
 import { standIn, streams } from '../src/api.ts'
+import { PROJECT_PAPER } from '../src/lib/tree-paper.ts'
 import { useChanges } from '../src/use-changes.ts'
-import { hiddenBy } from '../src/use-paper.ts'
+import { MESSAGE, PROTOCOL } from 'kehikot-module-protocol'
+import { coverFor } from 'kehikot-module-protocol/client/react'
+import { hiddenBy, usePaper } from '../src/use-paper.ts'
 import { useShown } from '../src/use-shown.ts'
 
 /**
@@ -80,6 +83,8 @@ describe('what the host says hides the page', () => {
     expect(hiddenBy({ containers: [{ module: 'kehikot.paper', folded: true }] })).toBe(true)
     expect(hiddenBy({ containers: [{ module: 'kehikot.paper', folded: false }, { module: 'kehikot.notes', folded: true }] })).toBe(false)
     expect(hiddenBy({ scope: 'project' })).toBe(true)
+    expect(hiddenBy({ scope: 'project', storage: 'flat' })).toBe(true)
+    expect(hiddenBy({ scope: 'project', storage: 'tree', containers: [{ module: 'kehikot.paper', folded: true }] })).toBe(true)
     expect(hiddenBy({ scope: 'epic', containers: [] })).toBe(false)
     /* A host that does not say is not folding anything. */
     expect(hiddenBy({})).toBe(false)
@@ -155,6 +160,42 @@ describe('useChanges', () => {
     /* Ready with the tag already held: nothing more to ask, and nothing waiting to ask later. */
     expect(changesAsked().length).toBe(1)
     expect(timeouts).toEqual([])
+  })
+
+  test('Root stays live after visiting a space and returning to the same paper', async () => {
+    streams.EventSource = Stream as unknown as typeof EventSource
+    const fetchChanges = globalThis.fetch
+    globalThis.fetch = (async (input, init) => {
+      if (String(input).includes('/api/paper')) return Response.json({ ok: true, paper: { epic: PROJECT_PAPER } })
+      return fetchChanges(input, init)
+    }) as typeof fetch
+    const { result } = renderHook(() => usePaper(true))
+    const source = { postMessage: () => {} }
+    const post = (data: unknown) => {
+      const event = new MessageEvent('message', { data, origin: 'http://localhost:7777' })
+      Object.defineProperty(event, 'source', { value: source })
+      act(() => { window.dispatchEvent(event) })
+    }
+    const root = { project: 'project', projectPath: '/work/project', storage: 'tree', scope: 'project', epic: null, theme: 'light', selection: [] }
+    post({ type: MESSAGE.HELLO, protocol: PROTOCOL, session: 's', context: root, state: null })
+    await settle()
+    expect(result.current.sight.at).toBe('reading')
+    expect(coverFor(result.current, { epic: true })).toBeNull()
+    expect(Stream.made).toHaveLength(1)
+    const space = { id: 'login', path: [{ id: 'auth', name: 'Auth' }, { id: 'login', name: 'Login' }] }
+    post({ type: MESSAGE.CONTEXT, protocol: PROTOCOL, ...root, scope: 'epic', epic: 'auth', space })
+    expect(result.current.space).toEqual(['auth', 'login'])
+    post({ type: MESSAGE.CONTEXT, protocol: PROTOCOL, ...root })
+    await settle()
+    expect(result.current.space).toEqual([])
+    expect(coverFor(result.current, { epic: true })).toBeNull()
+    expect(Stream.made).toHaveLength(1)
+    expect(Stream.made[0]!.closed).toBe(false)
+    tag = 't2'
+    await act(async () => Stream.made[0]!.send('changed', { tag }))
+    await settle()
+    expect(changesAsked()).toHaveLength(2)
+    expect(changesAsked()[1]!.searchParams.get('since')).toBe('t1')
   })
 
   test('an hour of a quiet stream is still one ask', async () => {
