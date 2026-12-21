@@ -130,34 +130,13 @@ export function printed(source: string): Pattern {
       }
     }
   }
-  /** The index just past the group that opens at `at` (`{` or `[`), or `at` when none does. */
-  const past = (at: number, open: string, close: string): number => {
-    if (source[at] !== open) return at
-    let depth = 0
-    for (let i = at; i < source.length; i += 1) {
-      const ch = source[i]
-      if (ch === '\\') i += 1
-      else if (ch === open) depth += 1
-      else if (ch === close && --depth === 0) return i + 1
-    }
-    return source.length
-  }
-  const blanks = (at: number): number => {
-    while (at < source.length && (source[at] === ' ' || source[at] === '\t')) at += 1
-    return source[at] === '\n' && source[at + 1] !== '\n' ? blanks(at + 1) : at
-  }
-  /** Skip `n` braced arguments and any bracketed ones among them, as a gap as wide as what was skipped. */
-  const skip = (at: number, n: number, gap: boolean): number => {
-    for (;;) {
-      const next = blanks(at)
-      const end = source[next] === '[' ? past(next, '[', ']') : n > 0 && source[next] === '{' ? past(next, '{', '}') : next
-      if (end === next) return at
-      if (source[next] === '{') n -= 1
-      if (gap) wild(Math.ceil((end - next) * 1.5))
-      at = end
-    }
-  }
-  /** Read from `at` to `to`; what is in a group that prints is read by the same loop. */
+  readPrinted(source, say, wild)
+  return out
+}
+
+function readPrinted(source: string, say: (text: string, at: number) => void, wild: (n: number) => void) {
+  const groups = delimiters(source, wild)
+  const { skip } = groups
   const read = (at: number, to: number): void => {
     while (at < to) {
       const ch = source[at]!
@@ -190,70 +169,114 @@ export function printed(source: string): Pattern {
         } else if (symbol === '\\') at = skip(at, 0, false)
         continue
       }
-      let after = at + 1 + word.length
-      if (source[after] === '*') after += 1
-      if (word === 'begin') {
-        const end = past(blanks(after), '{', '}')
-        const name = source.slice(blanks(after) + 1, end - 1)
-        if (OPAQUE.test(name)) {
-          const close = source.indexOf(`\\end{${name}}`, end)
-          const stop = close === -1 ? to : close
-          if (VERBATIM.test(name)) {
-            /* Printed as typed: its options (a caption, a language) are a gap, its body is letters. */
-            const body = skip(end, name.startsWith('minted') ? 1 : 0, true)
-            for (let i = body; i < stop; i += 1) say(source[i]!, i)
-          } else wild(BLOCK)
-          at = close === -1 ? to : close + 6 + name.length
-        } else at = skip(end, TAKES[name] ?? 0, false)
-        continue
-      }
-      if (word === 'verb') {
-        const close = source.indexOf(source[after]!, after + 1)
-        if (close !== -1) say(source.slice(after + 1, close), after + 1)
-        at = close === -1 ? to : close + 1
-        continue
-      }
-      if (SAYS[word] !== undefined && !/[a-zA-Z]/.test(source[after] ?? '')) {
-        say(SAYS[word], at)
-        at = after
-        continue
-      }
-      const silent = SILENT[word]
-      if (silent !== undefined) {
-        /* `\item` prints a bullet or a number, and `\item[Term]` its term. */
-        if (silent === -1) {
-          wild(12)
-          const next = blanks(after)
-          if (source[next] === '[') {
-            const end = past(next, '[', ']')
-            read(next + 1, end - 1)
-            after = end
-          }
-          at = after
-        } else at = skip(after, silent, false)
-        continue
-      }
-      const prints = PRINTS.has(word) || ACCENTS.has(word)
-      const head = HEADS.has(word)
-      const last = LAST[word]
-      if (prints || head || last !== undefined) {
-        if (head) wild(40)
-        after = skip(after, last ?? 0, false)
-        const open = blanks(after)
-        if (source[open] === '{') {
-          const end = past(open, '{', '}')
-          read(open + 1, end - 1)
-          at = end
-        } else at = after
-        continue
-      }
-      /* A citation, a reference, a footnote — and anything unheard of. */
-      wild(/cite|ref$|^ref|footnote|thanks|marginpar|input|include/i.test(word) ? CITED : 60)
-      at = skip(after, 9, true)
+      at = printedCommand(word, at, to, { source, groups, say, wild, read })
     }
   }
   read(0, source.length)
-  return out
+}
+
+interface PrintedReader {
+  source: string
+  groups: ReturnType<typeof delimiters>
+  say(text: string, at: number): void
+  wild(n: number): void
+  read(at: number, to: number): void
+}
+
+function printedCommand(word: string, at: number, to: number, reader: PrintedReader): number {
+  const { source, say, wild, read, groups: { past, blanks, skip } } = reader
+  let after = at + 1 + word.length
+  if (source[after] === '*') after += 1
+  if (word === 'begin') {
+    const end = past(blanks(after), '{', '}')
+    const name = source.slice(blanks(after) + 1, end - 1)
+    if (OPAQUE.test(name)) {
+      const close = source.indexOf(`\\end{${name}}`, end)
+      const stop = close === -1 ? to : close
+      if (VERBATIM.test(name)) {
+        /* Printed as typed: its options (a caption, a language) are a gap, its body is letters. */
+        const body = skip(end, name.startsWith('minted') ? 1 : 0, true)
+        for (let i = body; i < stop; i += 1) say(source[i]!, i)
+      } else wild(BLOCK)
+      at = close === -1 ? to : close + 6 + name.length
+    } else at = skip(end, TAKES[name] ?? 0, false)
+    return at
+  }
+  if (word === 'verb') {
+    const close = source.indexOf(source[after]!, after + 1)
+    if (close !== -1) say(source.slice(after + 1, close), after + 1)
+    at = close === -1 ? to : close + 1
+    return at
+  }
+  if (SAYS[word] !== undefined && !/[a-zA-Z]/.test(source[after] ?? '')) {
+    say(SAYS[word], at)
+    at = after
+    return at
+  }
+  const silent = SILENT[word]
+  if (silent !== undefined) {
+    /* `\item` prints a bullet or a number, and `\item[Term]` its term. */
+    if (silent === -1) {
+      wild(12)
+      const next = blanks(after)
+      if (source[next] === '[') {
+        const end = past(next, '[', ']')
+        read(next + 1, end - 1)
+        after = end
+      }
+      at = after
+    } else at = skip(after, silent, false)
+    return at
+  }
+  const prints = PRINTS.has(word) || ACCENTS.has(word)
+  const head = HEADS.has(word)
+  const last = LAST[word]
+  if (prints || head || last !== undefined) {
+    if (head) wild(40)
+    after = skip(after, last ?? 0, false)
+    const open = blanks(after)
+    if (source[open] === '{') {
+      const end = past(open, '{', '}')
+      read(open + 1, end - 1)
+      at = end
+    } else at = after
+    return at
+  }
+  /* A citation, a reference, a footnote — and anything unheard of. */
+  wild(/cite|ref$|^ref|footnote|thanks|marginpar|input|include/i.test(word) ? CITED : 60)
+  at = skip(after, 9, true)
+  return at
+}
+
+function delimiters(source: string, wild: (n: number) => void) {
+  /** The index just past the group that opens at `at` (`{` or `[`), or `at` when none does. */
+  const past = (at: number, open: string, close: string): number => {
+    if (source[at] !== open) return at
+    let depth = 0
+    for (let i = at; i < source.length; i += 1) {
+      const ch = source[i]
+      if (ch === '\\') i += 1
+      else if (ch === open) depth += 1
+      else if (ch === close && --depth === 0) return i + 1
+    }
+    return source.length
+  }
+  const blanks = (at: number): number => {
+    while (at < source.length && (source[at] === ' ' || source[at] === '\t')) at += 1
+    return source[at] === '\n' && source[at + 1] !== '\n' ? blanks(at + 1) : at
+  }
+  /** Skip `n` braced arguments and any bracketed ones among them, as a gap as wide as what was skipped. */
+  const skip = (at: number, n: number, gap: boolean): number => {
+    for (;;) {
+      const next = blanks(at)
+      const end = source[next] === '[' ? past(next, '[', ']') : n > 0 && source[next] === '{' ? past(next, '{', '}') : next
+      if (end === next) return at
+      if (source[next] === '{') n -= 1
+      if (gap) wild(Math.ceil((end - next) * 1.5))
+      at = end
+    }
+  }
+  return { past, blanks, skip }
 }
 
 /** How much of a paragraph is read around a passage, in characters of source, and how much of it is then looked for. */

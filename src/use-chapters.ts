@@ -64,69 +64,7 @@ export function useChapters({
   say: (words: string | ((now: string) => string)) => void
   sections: readonly { file: string; title: string }[]
 }) {
-  const epic = paper.epic
-  const [own, setOwn] = useState<{ epic: string; chapters: Chapters | null } | null>(null)
-  const [edits, setEdits] = useState(false)
-  const [busy, setBusy] = useState(false)
-  /** The sentence last said here about a chapter that moved. */
-  const spoke = useRef<string | null>(null)
-  const fading = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(fading.current), [])
-
-  useEffect(() => {
-    let stopped = false
-    void json('/api/chapters', { epic })
-      .then((body) => {
-        if (stopped || body.ok !== true) return
-        const kept = body.chapters && typeof body.chapters === 'object' ? (body.chapters as Chapters) : null
-        setOwn({ epic, chapters: kept })
-      })
-      .catch(() => {})
-    return () => {
-      stopped = true
-    }
-  }, [epic])
-
-  const partsRef = useRef(parts)
-  partsRef.current = parts
-  useEffect(() => {
-    if (!hosted) return
-    /* The greeting says (1.4.0): nothing is asked. Only a host that does not say is probed. */
-    if (answers) {
-      setEdits(answers.includes('parts.set'))
-      return
-    }
-    let stopped = false
-    void keepsParts(epic, partsRef.current, request).then((keeps) => {
-      if (!stopped) setEdits(keeps)
-    })
-    return () => {
-      stopped = true
-    }
-  }, [epic, hosted, request, answers])
-
-  const can = hosted && edits
-  const kept = own?.epic === epic ? own.chapters : null
-  const chapters = useMemo(() => kept ?? chaptersSaid(parts, paper, projectPath), [kept, parts, paper, projectPath])
-  const candidates = useMemo(() => chaptersOf(paper), [paper])
-  /* What gets a part of its own: a chapter with a heading in it. A file of macros or of tables that `main.tex` pulls in is no chapter of anything a person would pick. */
-  const headed = useMemo(() => candidates.filter((file) => sections.some((section) => section.file === file)), [candidates, sections])
-
-  const keep = useCallback(
-    async (next: Chapters): Promise<boolean> => {
-      const body = await post('/api/chapters', { epic }, { chapters: next })
-      if (body.ok !== true) {
-        say(String(body.error ?? 'The chapters could not be kept.'))
-        return false
-      }
-      setOwn({ epic, chapters: (body.chapters as Chapters | undefined) ?? next })
-      /* What this module holds for the parts changed: the host reads it again and tells every container. */
-      if (body.published === true) void request('content.changed', { epic }).catch(() => {})
-      return true
-    },
-    [epic, request, say],
-  )
-
+  const { epic, busy, setBusy, spoke, fading, partsRef, can, chapters, candidates, headed, keep } = useChapterState({ paper, parts, projectPath, hosted, answers, request, say, sections })
   /** Make `file` the chapter of `part`, or of no part. A person's press. */
   const set = useCallback(
     async (part: string | null, file: string): Promise<void> => {
@@ -197,6 +135,72 @@ export function useChapters({
     set,
     each,
   }
+}
+
+function useChapterState({ paper, parts, projectPath, hosted, answers, request, say, sections }: Parameters<typeof useChapters>[0]) {
+  const epic = paper.epic
+  const [own, setOwn] = useState<{ epic: string; chapters: Chapters | null } | null>(null)
+  const [edits, setEdits] = useState(false)
+  const [busy, setBusy] = useState(false)
+  /** The sentence last said here about a chapter that moved. */
+  const spoke = useRef<string | null>(null)
+  const fading = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(fading.current), [])
+
+  useEffect(() => {
+    let stopped = false
+    void json('/api/chapters', { epic })
+      .then((body) => {
+        if (stopped || body.ok !== true) return
+        const kept = body.chapters && typeof body.chapters === 'object' ? (body.chapters as Chapters) : null
+        setOwn({ epic, chapters: kept })
+      })
+      .catch(() => {})
+    return () => {
+      stopped = true
+    }
+  }, [epic])
+
+  const partsRef = useRef(parts)
+  partsRef.current = parts
+  useEffect(() => {
+    if (!hosted) return
+    /* The greeting says (1.4.0): nothing is asked. Only a host that does not say is probed. */
+    if (answers) {
+      setEdits(answers.includes('parts.set'))
+      return
+    }
+    let stopped = false
+    void keepsParts(epic, partsRef.current, request).then((keeps) => {
+      if (!stopped) setEdits(keeps)
+    })
+    return () => {
+      stopped = true
+    }
+  }, [epic, hosted, request, answers])
+
+  const can = hosted && edits
+  const kept = own?.epic === epic ? own.chapters : null
+  const chapters = useMemo(() => kept ?? chaptersSaid(parts, paper, projectPath), [kept, parts, paper, projectPath])
+  const candidates = useMemo(() => chaptersOf(paper), [paper])
+  /* What gets a part of its own: a chapter with a heading in it. A file of macros or of tables that `main.tex` pulls in is no chapter of anything a person would pick. */
+  const headed = useMemo(() => candidates.filter((file) => sections.some((section) => section.file === file)), [candidates, sections])
+
+  const keep = useCallback(
+    async (next: Chapters): Promise<boolean> => {
+      const body = await post('/api/chapters', { epic }, { chapters: next })
+      if (body.ok !== true) {
+        say(String(body.error ?? 'The chapters could not be kept.'))
+        return false
+      }
+      setOwn({ epic, chapters: (body.chapters as Chapters | undefined) ?? next })
+      /* What this module holds for the parts changed: the host reads it again and tells every container. */
+      if (body.published === true) void request('content.changed', { epic }).catch(() => {})
+      return true
+    },
+    [epic, request, say],
+  )
+  return { epic, busy, setBusy, spoke, fading, partsRef, can, chapters, candidates, headed, keep }
 }
 
 /** An id no part of the epic has: what the host is asked about, so that asking changes nothing. The context lists every part. */

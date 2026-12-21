@@ -88,34 +88,8 @@ export function DeclinedHistory({
   onShow?(file: string, from: number): void
   now?: number
 }) {
-  const [open, setOpen] = useState<string | null>(null)
-  const [text, setText] = useState('')
-  const [saving, setSaving] = useState(false)
+  const { open, setOpen, text, setText, saving, edit, save, keys } = useReasonEditor(onReason)
   if (!list.length) return <p className="text-muted-foreground p-3" data-declined-none>Nothing declined is kept for this paper.</p>
-
-  const edit = (one: Declined) => {
-    setOpen(one.id)
-    setText(one.reason)
-  }
-  const save = async (id: string) => {
-    if (saving) return
-    setSaving(true)
-    try {
-      if (await onReason(id, text.trim().slice(0, DECLINE_REASON_MAX))) setOpen(null)
-    } finally {
-      setSaving(false)
-    }
-  }
-  const keys = (event: KeyboardEvent<HTMLInputElement>, id: string) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault()
-      void save(id)
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      setOpen(null)
-    }
-  }
 
   return (
     <ul aria-label="Not accepted" className="m-0 flex list-none flex-col p-0" data-declined>
@@ -125,21 +99,7 @@ export function DeclinedHistory({
         return (
           <li key={one.id} className="border-b px-2 py-0.5" data-declined-item={one.id} data-declined-how={one.how ?? 'declined'}>
             <details>
-              <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-1.5">
-                <span className="shrink-0 font-medium" data-declined-by>
-                  {endedBy(one)}
-                </span>
-                <code className="shrink-0 font-mono">{one.file}</code>
-                {section ? (
-                  <span className="text-muted-foreground shrink-0" data-declined-section>
-                    § {section}
-                  </span>
-                ) : null}
-                {one.count > 1 ? <span className="text-muted-foreground shrink-0">· {one.count} changes</span> : null}
-                <span className="text-muted-foreground ml-auto shrink-0" data-declined-when>
-                  {ago(now - one.at)}
-                </span>
-              </summary>
+              <DeclinedSummary one={one} section={section} now={now} />
               <div className="flex flex-wrap items-baseline gap-x-1.5 pt-0.5 pb-1">
                 <span className="text-muted-foreground w-full min-w-0 [overflow-wrap:anywhere]" data-declined-change>
                   <del className="decoration-muted-foreground/60">{short(one.old, 400)}</del>
@@ -205,4 +165,55 @@ function ago(ms: number): string {
   const h = Math.floor(min / 60)
   if (h < 24) return `${h} h ago`
   return `${Math.floor(h / 24)} d ago`
+}
+
+function DeclinedSummary({ one, section, now }: { one: Declined; section: string | null; now: number }) {
+  return (
+    <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-1.5">
+      <span className="shrink-0 font-medium" data-declined-by>
+        {endedBy(one)}
+      </span>
+      <code className="shrink-0 font-mono">{one.file}</code>
+      {section ? (
+        <span className="text-muted-foreground shrink-0" data-declined-section>
+          § {section}
+        </span>
+      ) : null}
+      {one.count > 1 ? <span className="text-muted-foreground shrink-0">· {one.count} changes</span> : null}
+      <span className="text-muted-foreground ml-auto shrink-0" data-declined-when>
+        {ago(now - one.at)}
+      </span>
+    </summary>
+  )
+}
+
+function useReasonEditor(onReason: (id: string, reason: string) => Promise<boolean>) {
+  const [open, setOpen] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const edit = (one: Declined) => {
+    setOpen(one.id)
+    setText(one.reason)
+  }
+  const save = async (id: string) => {
+    if (saving) return
+    setSaving(true)
+    try {
+      if (await onReason(id, text.trim().slice(0, DECLINE_REASON_MAX))) setOpen(null)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const keys = (event: KeyboardEvent<HTMLInputElement>, id: string) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      void save(id)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(null)
+    }
+  }
+  return { open, setOpen, text, setText, saving, edit, save, keys }
 }

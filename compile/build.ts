@@ -574,13 +574,7 @@ async function once(
   const paper = readPaper(epic, project)
   const layout = paperAt(epic, project)?.layout ?? null
   const hashes = hashesOf(epic, project) ?? {}
-  const source = (() => {
-    try {
-      return readFileSync(join(root, layout?.frame ?? MAIN), 'utf8')
-    } catch {
-      return ''
-    }
-  })()
+  const source = engineSource(root, layout?.frame ?? MAIN)
   const found = engines()
   const chosen = chooseEngine(found, namedEngine(source), needsBiber(source))
   if (!chosen.ok) return job.last
@@ -607,25 +601,7 @@ async function once(
   const work = join(dir, 'work')
   const dirty = join(dir, DIRTY)
   try {
-    /* Kept from run to run, so `latexmk` sees what changed and runs only the passes it needs (and biber only
-       when the `.bcf` moved). Emptied only after a run that may have left half a file in it — one killed, out
-       of time, or stopped by a fatal error (`soiled`) — since a cut-off `.aux` stops every run after it. `dir`
-       is under this module's cache folder by construction — `cacheRoot()` and a hex digest, with nothing of the
-       caller's in it — which is what makes a recursive remove here something to write. */
-    if (existsSync(dirty)) {
-      rmSync(work, { recursive: true, force: true })
-      rmSync(dirty, { force: true })
-    }
-    /* What this run reports from, removed first so that none left by the run before is taken for this run's. */
-    for (const name of [PDF, SYNC, 'main.log']) rmSync(join(work, name), { force: true })
-    mkdirSync(work, { recursive: true })
-    mkdirSync(join(dir, 'good'), { recursive: true })
-    /* TeX Live's engines write `chapters/wire.aux` under the output directory
-       for an `\include{chapters/wire}` and do not make `chapters/` themselves. */
-    for (const file of paper?.files ?? []) {
-      const sub = dirname(file)
-      if (sub !== '.') mkdirSync(join(work, sub), { recursive: true })
-    }
+    prepareWork(dir, work, dirty, paper?.files ?? [])
   } catch (error) {
     return failed(engine, started, `The build folder ${dir} could not be made: ${(error as Error).message}`)
   }
@@ -636,9 +612,69 @@ async function once(
     return job.last
   }
   if ('error' in went) return failed(engine, started, `${engine.name} could not be started: ${went.error}`)
+  return finishBuild({
+    engine, started, went, work, root, cwd, files: paper?.files ?? [MAIN], dirty, source,
+    inputs, named, dir, hashes, narrowed, again, job,
+  })
+}
+
+function engineSource(root: string, frame: string): string {
+  try {
+    return readFileSync(join(root, frame), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+function prepareWork(dir: string, work: string, dirty: string, files: readonly string[]) {
+  /* Kept from run to run, so `latexmk` sees what changed and runs only the passes it needs (and biber only
+     when the `.bcf` moved). Emptied only after a run that may have left half a file in it — one killed, out
+     of time, or stopped by a fatal error (`soiled`) — since a cut-off `.aux` stops every run after it. `dir`
+     is under this module's cache folder by construction — `cacheRoot()` and a hex digest, with nothing of the
+     caller's in it — which is what makes a recursive remove here something to write. */
+  if (existsSync(dirty)) {
+    rmSync(work, { recursive: true, force: true })
+    rmSync(dirty, { force: true })
+  }
+  /* What this run reports from, removed first so that none left by the run before is taken for this run's. */
+  for (const name of [PDF, SYNC, 'main.log']) rmSync(join(work, name), { force: true })
+  mkdirSync(work, { recursive: true })
+  mkdirSync(join(dir, 'good'), { recursive: true })
+  /* TeX Live's engines write `chapters/wire.aux` under the output directory
+     for an `\include{chapters/wire}` and do not make `chapters/` themselves. */
+  for (const file of files) {
+    const sub = dirname(file)
+    if (sub !== '.') mkdirSync(join(work, sub), { recursive: true })
+  }
+}
+
+interface BuildRun {
+  engine: Engine
+  started: number
+  went: Went
+  work: string
+  root: string
+  files: readonly string[]
+  hashes: Record<string, string>
+  job: Job
+}
+
+interface WholeRun extends BuildRun {
+  cwd: string
+  dirty: string
+  source: string
+  inputs: string | null
+  named(): string | null
+  dir: string
+  narrowed: { dir: string; only: readonly string[]; stamp: string } | null
+  again: boolean
+}
+
+function finishBuild(run: WholeRun): BuildStatus['last'] {
+  const { engine, started, went, work, root, cwd, files, dirty, source, inputs, named, dir, hashes, narrowed, again, job } = run
   const { output, timedOut, confined } = went
 
-  const judged = judge({ engine, went, work, root, at: cwd, files: paper?.files ?? [MAIN] })
+  const judged = judge({ engine, went, work, root, at: cwd, files })
   const { ok, made, problems, mismatch, fetchable } = judged
   if (!ok && soiled(timedOut, `${output}\n${logOf(join(work, 'main.log'))}`)) mark(dirty)
   /* A paper with a bibliography, compiled by a bare engine for want of a `latexmk`: its citations are “?”, and it says why. */
@@ -1673,13 +1709,7 @@ async function partOnce(
   const started = Date.now()
   const paper = readPaper(epic, project)
   const hashes = hashesOf(epic, project) ?? {}
-  const source = (() => {
-    try {
-      return readFileSync(join(root, MAIN), 'utf8')
-    } catch {
-      return ''
-    }
-  })()
+  const source = engineSource(root, MAIN)
   const chosen = chooseEngine(engines(), namedEngine(source), needsBiber(source))
   const key = partKey(only)
   const was = job.parts.get(key)?.last ?? null
@@ -1705,6 +1735,31 @@ async function partOnce(
 
   const tectonic = engine.name === 'tectonic'
   const tree = join(pdir, 'tree')
+  const soil = resetPartWork(pdir, work)
+  try {
+    preparePart({ work, good, files: paper?.files ?? [], tectonic, root, tree, aux, only, whole })
+  } catch (error) {
+    return { last: failed(engine, started, `The build folder ${pdir} could not be made: ${(error as Error).message}`), unresolved: [] }
+  }
+
+  const base = tectonic ? DRIVER : 'main'
+  const made = join(work, `${base}.pdf`)
+  /* A PDF left by the run before must not be mistaken for this run's: an engine that halts leaves it. */
+  rmSync(made, { force: true })
+  const runs = partRunsFor(engine, tectonic ? `${DRIVER}.tex` : MAIN, work, onlyLine(only))
+  const went = await runAll(runs, tectonic ? tree : root, engine, started, job, superseded, { root, project, biber: false })
+  if (went === 'superseded') {
+    soil()
+    return 'superseded'
+  }
+  if ('error' in went) return { last: failed(engine, started, `${engine.name} could not be started: ${went.error}`), unresolved: [] }
+  return finishPart({
+    engine, started, went, work, root, files: paper?.files ?? [MAIN], hashes, job,
+    tree, base, made, soil, key, good, only, stamp, pdir,
+  })
+}
+
+function resetPartWork(pdir: string, work: string) {
   /* A run that was killed — a newer request superseded it — or that failed
      leaves what it was half-way through writing: an `.out` cut off mid-line
      is read by the next run's `hyperref` and stops it with a fatal error, and
@@ -1727,52 +1782,61 @@ async function partOnce(
       /* Nothing to mark it with: the next run reads the folder as it is. */
     }
   }
-  try {
-    mkdirSync(work, { recursive: true })
-    mkdirSync(good, { recursive: true })
-    for (const file of paper?.files ?? []) {
-      const sub = dirname(file)
-      if (sub !== '.') mkdirSync(join(work, sub), { recursive: true })
-    }
-    if (tectonic) mirror(root, tree, aux, only)
-    else {
-      /* The full build's numbers, laid over what this folder holds — when they
-         are newer than the ones laid here last. Not emptied first: what
-         `latexmk` remembers about this folder is why an edit is one pass. */
-      const seeded = join(work, '.seed')
-      let seed = ''
-      try {
-        seed = readFileSync(seeded, 'utf8')
-      } catch {
-        /* Never seeded. */
-      }
-      if (seed !== (whole?.aux ?? '')) {
-        for (const name of filesUnder(aux)) {
-          mkdirSync(dirname(join(work, name)), { recursive: true })
-          copyFileSync(join(aux, name), join(work, name))
-        }
-        writeFileSync(seeded, whole?.aux ?? '')
-      }
-    }
-  } catch (error) {
-    return { last: failed(engine, started, `The build folder ${pdir} could not be made: ${(error as Error).message}`), unresolved: [] }
-  }
+  return soil
+}
 
-  const base = tectonic ? DRIVER : 'main'
-  const made = join(work, `${base}.pdf`)
-  /* A PDF left by the run before must not be mistaken for this run's: an engine that halts leaves it. */
-  rmSync(made, { force: true })
-  const runs = partRunsFor(engine, tectonic ? `${DRIVER}.tex` : MAIN, work, onlyLine(only))
-  const went = await runAll(runs, tectonic ? tree : root, engine, started, job, superseded, { root, project, biber: false })
-  if (went === 'superseded') {
-    soil()
-    return 'superseded'
+interface PartRun extends BuildRun {
+  tree: string
+  base: string
+  made: string
+  soil(): void
+  key: string
+  good: string
+  only: readonly string[]
+  stamp: string
+  pdir: string
+}
+
+type PartFolders = Pick<PartRun, 'work' | 'good' | 'files' | 'root' | 'tree' | 'only'> & {
+  tectonic: boolean
+  aux: string
+  whole: Meta | null
+}
+
+function preparePart({ work, good, files, tectonic, root, tree, aux, only, whole }: PartFolders) {
+  mkdirSync(work, { recursive: true })
+  mkdirSync(good, { recursive: true })
+  for (const file of files) {
+    const sub = dirname(file)
+    if (sub !== '.') mkdirSync(join(work, sub), { recursive: true })
   }
-  if ('error' in went) return { last: failed(engine, started, `${engine.name} could not be started: ${went.error}`), unresolved: [] }
+  if (tectonic) mirror(root, tree, aux, only)
+  else {
+    /* The full build's numbers, laid over what this folder holds — when they
+       are newer than the ones laid here last. Not emptied first: what
+       `latexmk` remembers about this folder is why an edit is one pass. */
+    const seeded = join(work, '.seed')
+    let seed = ''
+    try {
+      seed = readFileSync(seeded, 'utf8')
+    } catch {
+      /* Never seeded. */
+    }
+    if (seed !== (whole?.aux ?? '')) {
+      for (const name of filesUnder(aux)) {
+        mkdirSync(dirname(join(work, name)), { recursive: true })
+        copyFileSync(join(aux, name), join(work, name))
+      }
+      writeFileSync(seeded, whole?.aux ?? '')
+    }
+  }
+}
+
+function finishPart(run: PartRun): { last: BuildStatus['last']; unresolved: string[] } {
+  const { engine, started, went, work, root, files, hashes, job, tree, base, made, soil, key, good, only, stamp, pdir } = run
   const { output, timedOut, code, places, confined } = went
 
   const resolve = (name: string): string | null => {
-    const files = paper?.files ?? [MAIN]
     const plain = (relativeInput(name, root) ?? relativeInput(name, tree) ?? name).replace(/^\.\//, '')
     return files.find((file) => file === plain || file === `${plain}.tex`) ?? null
   }

@@ -111,21 +111,7 @@ export function CompilerOffer({
         </>
       )}
 
-      <p className="text-muted-foreground mt-2" data-what-is-fetched>
-        {running ? 'Downloading ' : 'This downloads '}
-        {wanted.length
-          ? wanted.map((one, i) => (
-              <span key={one.id}>
-                {i > 0 && (i === wanted.length - 1 ? ' and ' : ', ')}
-                {NAMES[one.id]} {one.version} ({megabytes(one.bytes)} MB, from {one.host})
-              </span>
-            ))
-          : 'the last of it'}
-        , checks {wanted.length === 1 ? 'it' : 'each'} against a checksum fixed in this module, and keeps {wanted.length === 1 ? 'it' : 'them'} in{' '}
-        <code className="font-mono break-all">{toolchain.dir}</code>. Nothing else on the machine is changed, and nothing is downloaded until the
-        button is pressed.
-        {what === 'compiler' && ' The first compile then fetches the LaTeX packages the paper uses, once. A TeX Live or MacTeX on the machine is found and used instead.'}
-      </p>
+      <DownloadDetails running={running} wanted={wanted} dir={toolchain.dir} what={what} />
     </div>
   )
 }
@@ -135,4 +121,24 @@ const NAMES: Record<PieceId, string> = { tectonic: 'Tectonic', biber: 'biber' }
 /** Megabytes, the way a download is described to a person. Not imported from `toolchain.ts`: that file reads archives and is the server's. */
 function megabytes(bytes: number): number {
   return Math.max(1, Math.round(bytes / 1_000_000))
+}
+
+function DownloadDetails({ running, wanted, dir, what }: { running: boolean; wanted: PieceStatus[]; dir: string; what: 'compiler' | 'biber' }) {
+  return (
+    <p className="text-muted-foreground mt-2" data-what-is-fetched>
+      {running ? 'Downloading ' : 'This downloads '}
+      {wanted.length
+        ? wanted.map((one, i) => (
+            <span key={one.id}>
+              {i > 0 && (i === wanted.length - 1 ? ' and ' : ', ')}
+              {NAMES[one.id]} {one.version} ({megabytes(one.bytes)} MB, from {one.host})
+            </span>
+          ))
+        : 'the last of it'}
+      , checks {wanted.length === 1 ? 'it' : 'each'} against a checksum fixed in this module, and keeps {wanted.length === 1 ? 'it' : 'them'} in{' '}
+      <code className="font-mono break-all">{dir}</code>. Nothing else on the machine is changed, and nothing is downloaded until the
+      button is pressed.
+      {what === 'compiler' && ' The first compile then fetches the LaTeX packages the paper uses, once. A TeX Live or MacTeX on the machine is found and used instead.'}
+    </p>
+  )
 }
