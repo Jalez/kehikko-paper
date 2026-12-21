@@ -1549,3 +1549,71 @@ describe('Enter and Escape on a suggestion the person pressed on', () => {
     expect(posted('/api/proposal')).toHaveLength(0)
   })
 })
+
+describe('chapter navigation on the host', () => {
+  const frame = 'modules/paper/frame.tex'
+  const parent = 'spaces/book/modules/paper/section.tex'
+  const chapter = (id: string) => `spaces/book/spaces/${id}/modules/paper/section.tex`
+  const files = [frame, parent, chapter('one'), chapter('two')]
+  let path = ''
+
+  function Book({ at }: { at: string }) {
+    const wire = usePaper(false)
+    if (wire.sight.at !== 'reading') return null
+    const paper = { ...wire.sight.paper, epic: PROJECT_PAPER, files, hashes: Object.fromEntries(files.map(name => [name, hashOf(disk[name]!)])) }
+    const space = at === frame ? [] : at === parent ? ['book'] : ['book', at.split('/')[3]!]
+    // The host also represents a second-level space as a picked part without file metadata.
+    const parts = space.length ? ['one', 'two'].map(id => ({ id, heading: id, refs: [], picked: id === space[1] })) : []
+    return <Workspace paper={paper} wire={{ ...wire, space, parts, where: 'hosted', drawsFooter: true,
+      footer: items => {
+        const file = items.find(item => item.id === 'file')
+        path = file?.kind === 'text' ? file.text : ''
+      },
+    }} editor={Textarea} preview={Stub} />
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    built = 'kept'
+    path = ''
+    disk[frame] = 'Frame'
+    disk[parent] = '\\input{main.tex}'
+    disk[chapter('one')] = 'First chapter'
+    disk[chapter('two')] = 'Second chapter'
+  })
+
+  async function check(name: string, text = disk[name]) {
+    await waitFor(() => {
+      expect(path).toBe(name)
+      const active = document.querySelector('.source-boundary-active')?.parentElement ?? document
+      expect(active.querySelector('textarea')?.value).toBe(text)
+    })
+  }
+
+  journey('UC-PAPER-23',
+    ['Given a parent and two chapters each have a section.tex', async () => {
+      const view = render(<Book at={parent} />)
+      await check(parent)
+      return view
+    }],
+    ['When I visit both chapters then the parent and Root', async view => {
+      for (const name of [chapter('one'), chapter('two'), parent]) {
+        view.rerender(<Book at={name} />)
+        await check(name)
+      }
+      view.rerender(<Book at={frame} />)
+    }],
+    ['Then the editor and footer follow every selection', async () => check(frame)],
+  )
+
+  test('rapid picks keep the last chapter, and a later pick protects unsaved text', async () => {
+    const view = render(<Book at={parent} />)
+    await check(parent)
+    view.rerender(<Book at={chapter('one')} />)
+    view.rerender(<Book at={chapter('two')} />)
+    await check(chapter('two'))
+    fireEvent.change(screen.getByLabelText('LaTeX source'), { target: { value: 'Draft' } })
+    view.rerender(<Book at={parent} />)
+    await check(chapter('two'), 'Draft')
+  })
+})

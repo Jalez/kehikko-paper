@@ -131,3 +131,9 @@ Feature: Paper
     Given the project paper is visible at Root
     When I visit Login and return to Root
     Then the paper stays uncovered and receives changes through the original stream
+
+  @UC-PAPER-23
+  Scenario: I switch between chapter spaces in one open paper
+    Given a parent and two chapters each have a section.tex
+    When I visit both chapters then the parent and Root
+    Then the editor and footer follow every selection
