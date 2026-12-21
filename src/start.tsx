@@ -28,40 +28,7 @@ export function Start({
   where: string
   onStart(epic: string, from?: StartFrom): Promise<string | null>
 }) {
-  const [templates, setTemplates] = useState<{ id: string; name: string; about: string }[]>([])
-  /* The folder somebody is part-way through typing survives a reload of this
-     page, like anything else typed and not sent: written as it changes, and
-     put back only for this project and this epic. */
-  const typed = paths.at(standingIn())
-  const [folder, setFolderNow] = useState(() => typed.read(epic) ?? '')
-  const setFolder = (next: string) => {
-    setFolderNow(next)
-    typed.keep(epic, next)
-  }
-  const [why, setWhy] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    let stopped = false
-    void json('/api/templates')
-      .then((body) => {
-        if (!stopped && Array.isArray(body.templates)) setTemplates(body.templates as { id: string; name: string; about: string }[])
-      })
-      .catch(() => {})
-    return () => {
-      stopped = true
-    }
-  }, [])
-
-  const go = async (from?: StartFrom) => {
-    setBusy(true)
-    setWhy('')
-    const refused = await onStart(epic, from)
-    setBusy(false)
-    if (refused) setWhy(refused)
-    else typed.keep(epic, null)
-  }
-
+  const { templates, folder, setFolder, why, busy, go } = useStartForm(epic, onStart)
   return (
     <div className="mt-2 text-[0.8rem]">
       <p className="text-muted-foreground mb-1">It would go here:</p>
@@ -119,4 +86,41 @@ export function Start({
       )}
     </div>
   )
+}
+
+function useStartForm(epic: string, onStart: (epic: string, from?: StartFrom) => Promise<string | null>) {
+  const [templates, setTemplates] = useState<{ id: string; name: string; about: string }[]>([])
+  /* The folder somebody is part-way through typing survives a reload of this
+     page, like anything else typed and not sent: written as it changes, and
+     put back only for this project and this epic. */
+  const typed = paths.at(standingIn())
+  const [folder, setFolderNow] = useState(() => typed.read(epic) ?? '')
+  const setFolder = (next: string) => {
+    setFolderNow(next)
+    typed.keep(epic, next)
+  }
+  const [why, setWhy] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let stopped = false
+    void json('/api/templates')
+      .then((body) => {
+        if (!stopped && Array.isArray(body.templates)) setTemplates(body.templates as { id: string; name: string; about: string }[])
+      })
+      .catch(() => {})
+    return () => {
+      stopped = true
+    }
+  }, [])
+
+  const go = async (from?: StartFrom) => {
+    setBusy(true)
+    setWhy('')
+    const refused = await onStart(epic, from)
+    setBusy(false)
+    if (refused) setWhy(refused)
+    else typed.keep(epic, null)
+  }
+  return { templates, folder, setFolder, why, busy, go }
 }

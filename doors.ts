@@ -695,6 +695,27 @@ function proposeChecked(args: Record<string, unknown>, project: string, epic: st
     const run = runsTogether([...mates.map((p) => ({ ...p, passage: passageOf(p) })), { ...worked, passage: window }])
     if (run) return runTogetherSaid(group, run)
   }
+  return fileSuggestion({ args, project, epic, file, source, was, find, replace, why, worked, group, first, touching })
+}
+
+interface Suggestion {
+  args: Record<string, unknown>
+  project: string
+  epic: string
+  file: string
+  source: string
+  was: string
+  find: string
+  replace: string
+  why: string
+  worked: Exclude<ReturnType<typeof propose>, { why: string }>
+  group: string
+  first: number
+  touching: ReturnType<typeof overlaps>
+}
+
+function fileSuggestion(suggestion: Suggestion): string {
+  const { args, project, epic, file, source, was, find, replace, why, worked, group, first, touching } = suggestion
   const issued = mintToken()
   const filer = str(args.agent, 60) || 'an agent'
 
@@ -741,7 +762,11 @@ function proposeChecked(args: Record<string, unknown>, project: string, epic: st
       ].join('\n')
     }
   }
+  return fileNewSuggestion(suggestion, filer, issued)
+}
 
+function fileNewSuggestion(suggestion: Suggestion, filer: string, issued: ReturnType<typeof mintToken>): string {
+  const { project, epic, file, source, was, find, replace, why, worked, group, touching } = suggestion
   const filed = keep(project, epic, {
     file,
     from: worked.from,

@@ -177,8 +177,10 @@ export function createInstaller(options: InstallerOptions): Installer {
     }
   }
 
-  const installed = (artefact: Artefact) => trusted(dir) && trusted(pieceDir(dir, artefact)) && executable(piecePath(dir, artefact))
-  const partial = (artefact: Artefact) => join(dir, `${artefact.piece}-${artefact.version}.${artefact.format}.part`)
+  const { installed, managed, all } = installation(dir, artefacts, fetcher, probe, (bytes, notify) => {
+    received = bytes
+    if (notify && running) changed()
+  })
 
   const status = (): ToolchainStatus => ({
     supported: artefacts.length > 0,
@@ -198,6 +200,50 @@ export function createInstaller(options: InstallerOptions): Installer {
     error,
   })
 
+  return {
+    status,
+    managed,
+    settled: () => running ?? Promise.resolve(),
+    install(pieces) {
+      if (running) return status()
+      const todo = artefacts.filter((one) => (pieces?.length ? pieces.includes(one.piece) : true) && !installed(one))
+      wanted = todo.map((one) => one.piece)
+      total = todo.reduce((sum, one) => sum + one.bytes, 0)
+      received = 0
+      error = null
+      if (!todo.length) return status()
+      const controller = new AbortController()
+      abort = controller
+      running = all(todo, controller.signal)
+        .catch((caught: unknown) => {
+          error = controller.signal.aborted || caught instanceof Cancelled ? null : (caught as Error).message
+        })
+        .finally(() => {
+          running = null
+          abort = null
+          changed()
+        })
+      changed()
+      return status()
+    },
+    cancel() {
+      abort?.abort()
+      changed()
+      return status()
+    },
+  }
+}
+
+function installation(
+  dir: string,
+  artefacts: InstallerOptions['artefacts'],
+  fetcher: typeof fetch,
+  probe: NonNullable<InstallerOptions['probe']>,
+  progress: (bytes: number, notify: boolean) => void,
+) {
+  const installed = (artefact: Artefact) => trusted(dir) && trusted(pieceDir(dir, artefact)) && executable(piecePath(dir, artefact))
+  const partial = (artefact: Artefact) => join(dir, `${artefact.piece}-${artefact.version}.${artefact.format}.part`)
+
   const managed = (): Managed => {
     const path = (piece: PieceId) => {
       const artefact = artefacts.find((one) => one.piece === piece)
@@ -211,9 +257,8 @@ export function createInstaller(options: InstallerOptions): Installer {
   async function one(artefact: Artefact, before: number, signal: AbortSignal): Promise<void> {
     const part = partial(artefact)
     await download(artefact, part, fetcher, signal, (bytes) => {
-      received = before + bytes
       /* Not before `install` has said it started: the first bytes are counted while it is still starting. */
-      if (running) changed()
+      progress(before + bytes, true)
     })
     const sum = await sha256Of(part)
     if (!verified(artefact, sum.bytes, sum.sha256)) {
@@ -265,42 +310,10 @@ export function createInstaller(options: InstallerOptions): Installer {
       }
       await one(artefact, before, signal)
       before += artefact.bytes
-      received = before
+      progress(before, false)
     }
   }
-
-  return {
-    status,
-    managed,
-    settled: () => running ?? Promise.resolve(),
-    install(pieces) {
-      if (running) return status()
-      const todo = artefacts.filter((one) => (pieces?.length ? pieces.includes(one.piece) : true) && !installed(one))
-      wanted = todo.map((one) => one.piece)
-      total = todo.reduce((sum, one) => sum + one.bytes, 0)
-      received = 0
-      error = null
-      if (!todo.length) return status()
-      const controller = new AbortController()
-      abort = controller
-      running = all(todo, controller.signal)
-        .catch((caught: unknown) => {
-          error = controller.signal.aborted || caught instanceof Cancelled ? null : (caught as Error).message
-        })
-        .finally(() => {
-          running = null
-          abort = null
-          changed()
-        })
-      changed()
-      return status()
-    },
-    cancel() {
-      abort?.abort()
-      changed()
-      return status()
-    },
-  }
+  return { installed, managed, all }
 }
 
 /**

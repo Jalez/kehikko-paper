@@ -183,6 +183,14 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
   const failed = state.ran ? !state.ran.ok : false
   const footed = state.footed === true
 
+  navigation(items, state, failed, footed)
+  buildActions(items, state, failed, footed)
+  suggestions(items, state, footed)
+  paperActions(items, state, footed)
+  return items
+}
+
+function navigation(items: HeaderItemInput[], state: HeaderState, failed: boolean, footed: boolean) {
   items.push({
     kind: 'switch',
     id: 'pane',
@@ -241,7 +249,9 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
 
   const places = placesOf(state.listed, state.jumps)
   if (places.length) items.push({ kind: 'go', id: 'section', label: state.listed.length > 1 ? 'Files and sections' : 'Sections', icon: 'list-tree', options: places })
+}
 
+function buildActions(items: HeaderItemInput[], state: HeaderState, failed: boolean, footed: boolean) {
   if (state.engine !== undefined) {
     items.push({
       kind: 'run',
@@ -275,6 +285,9 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
       disabled: state.commit.why === null ? null : cut(state.commit.why, LIMITS.REASON),
     })
   }
+}
+
+function suggestions(items: HeaderItemInput[], state: HeaderState, footed: boolean) {
   if (state.suggest) {
     const q = state.suggest
     /* Until the page has heard its server's list, it does not know that none is waiting (#88). */
@@ -332,6 +345,9 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
       })
     }
   }
+}
+
+function paperActions(items: HeaderItemInput[], state: HeaderState, footed: boolean) {
   if (state.baseline && !footed) {
     items.push({
       kind: 'run',
@@ -404,5 +420,4 @@ export function headerOf(state: HeaderState): HeaderItemInput[] {
       disabled: state.chaptersBusy ? 'The parts are being added.' : null,
     })
   }
-  return items
 }

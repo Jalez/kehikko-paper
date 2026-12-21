@@ -130,21 +130,6 @@ function plain(segments: readonly Segment[] | undefined): string {
 export function buildLabelIndex(blocks: readonly (Block & { file: string })[]): LabelIndex {
   const index: LabelIndex = new Map()
 
-  /* See the essay above: whether the top-level counter is a chapter. */
-  const hasChapters = blocks.some((b) => b.kind === 'heading' && b.level === 1 && b.numbered)
-  /* Index into `heading` of the counter every float is prefixed with. */
-  const top = hasChapters ? 0 : 1
-
-  let appendix = false
-  /* `\frontmatter` switches heading numbers off; `\mainmatter` switches them
-     back on. A paper that uses neither is in the main matter throughout. */
-  let mainMatter = true
-  const heading = [0, 0, 0, 0] // chapter, section, subsection, subsubsection
-  let figure = 0
-  let table = 0
-  let equation = 0
-  let listing = 0
-
   /*
    * The titles are filled in AFTER the walk, from the segments, and not
    * during it. A caption can itself hold a reference — the thesis's Figure
@@ -163,9 +148,34 @@ export function buildLabelIndex(blocks: readonly (Block & { file: string })[]): 
     titles.set(key, title)
   }
 
+  numberBlocks(blocks, record)
+
+  for (const [key, segments] of titles) {
+    const target = index.get(key)
+    if (target) target.title = plain(segments.map((segment) => resolveRef(segment, index)))
+  }
+
+  return index
+}
+
+function numberBlocks(
+  blocks: readonly (Block & { file: string })[],
+  record: (key: string | undefined, kind: LabelKind, number: string, title: readonly Segment[], block: Block & { file: string }) => void,
+) {
+
+  /* See the essay above: whether the top-level counter is a chapter. */
+  const hasChapters = blocks.some((b) => b.kind === 'heading' && b.level === 1 && b.numbered)
+  /* Index into `heading` of the counter every float is prefixed with. */
+  const top = hasChapters ? 0 : 1
+
+  let appendix = false
+  /* `\frontmatter` switches heading numbers off; `\mainmatter` switches them
+     back on. A paper that uses neither is in the main matter throughout. */
+  let mainMatter = true
+  const heading = [0, 0, 0, 0] // chapter, section, subsection, subsubsection
   /** "3.1" inside a chapter; plain "1" in a paper that has no chapters. */
   const withChapter = (n: number): string => (hasChapters ? `${topLabel(heading[0]!, appendix)}.${n}` : String(n))
-
+  const floats = floatNumbers(record, withChapter)
   for (const block of blocks) {
     switch (block.kind) {
       case 'structure': {
@@ -176,7 +186,7 @@ export function buildLabelIndex(blocks: readonly (Block & { file: string })[]): 
              no chapters it is the sections that become letters. */
           appendix = true
           heading.fill(0)
-          figure = table = equation = listing = 0
+          floats.reset()
         } else if (command === 'frontmatter' || command === 'backmatter') {
           mainMatter = false
         } else if (command === 'mainmatter') {
@@ -194,13 +204,25 @@ export function buildLabelIndex(blocks: readonly (Block & { file: string })[]): 
         for (let d = depth + 1; d < heading.length; d++) heading[d] = 0
         /* A new chapter starts every float's numbering again — Figure 3.1 is
            the first figure of chapter three, not the third-and-first. */
-        if (depth === top && hasChapters) figure = table = equation = listing = 0
+        if (depth === top && hasChapters) floats.reset()
         const parts = heading.slice(top, depth + 1)
         const number = [topLabel(parts[0]!, appendix), ...parts.slice(1).map(String)].join('.')
         record(block.label, kind, number, block.segments, block)
         break
       }
+      default:
+        floats.visit(block)
+    }
+  }
+}
 
+function floatNumbers(record: Parameters<typeof numberBlocks>[1], withChapter: (n: number) => string) {
+  let figure = 0
+  let table = 0
+  let equation = 0
+  let listing = 0
+  const visit = (block: Block & { file: string }) => {
+    switch (block.kind) {
       case 'figure':
         figure += 1
         record(block.label, 'figure', withChapter(figure), block.caption, block)
@@ -236,13 +258,10 @@ export function buildLabelIndex(blocks: readonly (Block & { file: string })[]): 
         break
     }
   }
-
-  for (const [key, segments] of titles) {
-    const target = index.get(key)
-    if (target) target.title = plain(segments.map((segment) => resolveRef(segment, index)))
+  function reset() {
+    figure = table = equation = listing = 0
   }
-
-  return index
+  return { visit, reset }
 }
 
 /**
