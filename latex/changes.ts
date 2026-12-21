@@ -102,6 +102,14 @@ const ONE = /[\s\S]/uy
 /** Where the lines of a piece are broken does not matter in it: its breaks as spaces. */
 const unbroken = (text: string) => (text.includes('%') ? text : text.replace(/[^\S\n]*\n\s*/g, ' '))
 
+function formulaAt(text: string, at: number, take: (pattern: RegExp) => string | null): string | null {
+  MATH_BEGIN.lastIndex = at
+  const name = MATH_BEGIN.exec(text)?.[1]
+  const to = name ? text.indexOf(`\\end{${name}}`, at) : -1
+  const formula = name && to !== -1 ? text.slice(at, to + name.length + 6) : FORMULAS.map(take).find((one) => one !== null)
+  return formula && formula.length <= MAX_FORMULA && !BLANK.test(formula) ? formula : null
+}
+
 /** A passage in the units it is compared in. Every character is in one, in order. */
 export function tokens(text: string, where: Where = {}): Token[] {
   const out: Token[] = []
@@ -150,10 +158,8 @@ export function tokens(text: string, where: Where = {}): Token[] {
         verbatim()
         continue
       }
-      const name = (MATH_BEGIN.lastIndex = at, MATH_BEGIN.exec(text)?.[1])
-      const to = name ? text.indexOf(`\\end{${name}}`, at) : -1
-      const formula = name && to !== -1 ? text.slice(at, to + name.length + 6) : FORMULAS.map(take).find((one) => one !== null)
-      if (formula && formula.length <= MAX_FORMULA && !BLANK.test(formula)) {
+      const formula = formulaAt(text, at, take)
+      if (formula) {
         push(formula, unbroken(formula))
         continue
       }
