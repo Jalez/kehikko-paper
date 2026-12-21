@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { EditorView } from '@codemirror/view'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
@@ -179,18 +180,24 @@ describe('what is in it', () => {
     }
   })
 
-  test('changed in the files: what was there is read, deletions too, and it is cancelled and not declined', async () => {
-    list()
-    write(SOURCE.replace(' and no more', '').replace('Another claim', 'Another strong claim'))
-    await open(2)
-    const [gone, come] = rows() as string[]
-    expect([words(gone!, 'gone'), words(gone!, 'come')]).toEqual([[' and no more'], []])
-    expect(row(gone!).textContent).toContain('Removes only: 3 words')
-    expect(row(come!).textContent).toContain('Adds only: 1 word')
-    expect(row(gone!).textContent).toContain('changed on disk')
-    expect(accept(gone!).textContent).toContain('Accept')
-    expect(decline(gone!).textContent).toMatch(/Cancel/)
-  })
+  journey('UC-PAPER-12',
+    ["Given a writer added and removed words", async () => {
+      list()
+      write(SOURCE.replace(' and no more', '').replace('Another claim', 'Another strong claim'))
+    }],
+    ["When I open Changes", async () => {
+      await open(2)
+    }],
+    ["Then the list shows both differences and offers Cancel", async () => {
+      const [gone, come] = rows() as string[]
+      expect([words(gone!, 'gone'), words(gone!, 'come')]).toEqual([[' and no more'], []])
+      expect(row(gone!).textContent).toContain('Removes only: 3 words')
+      expect(row(come!).textContent).toContain('Adds only: 1 word')
+      expect(row(gone!).textContent).toContain('changed on disk')
+      expect(accept(gone!).textContent).toContain('Accept')
+      expect(decline(gone!).textContent).toMatch(/Cancel/)
+    }],
+  )
 
   test('out of date, each way, with the reason in words, what it would have said, and no Accept', async () => {
     const changed = propose('Another claim is made here.', 'Another thing is made here.', { agent: 'a' })
@@ -475,18 +482,25 @@ describe('an answer is the same one as in the source', () => {
     await waitFor(() => expect(rows()).toEqual([]))
   })
 
-  test('cancelling a group in the files cancels all of it, also where somebody suggested other words for one of its places', async () => {
-    list()
-    write(SOURCE.replace('Another claim', 'Another strong claim').replace('A claim with', 'One claim with'))
-    propose('Another strong claim', 'Another weak claim', { agent: 'b' })
-    await open(3)
-    const own = list().filter((p) => p.kind === 'disk')
-    expect(own.map((p) => p.group === own[0]!.group && p.group !== undefined)).toEqual([true, true])
-    const free = own.find((p) => !p.alt)!
-    expect(decline(free.id).textContent).toContain('Cancel all 2')
-    click(decline(free.id))
-    await waitFor(() => expect(disk()).toBe(SOURCE))
-  })
+  journey('UC-PAPER-13',
+    ["Given two edits belong together and one has an alternative", async () => {
+      list()
+      write(SOURCE.replace('Another claim', 'Another strong claim').replace('A claim with', 'One claim with'))
+      propose('Another strong claim', 'Another weak claim', { agent: 'b' })
+      await open(3)
+      const own = list().filter((p) => p.kind === 'disk')
+      expect(own.map((p) => p.group === own[0]!.group && p.group !== undefined)).toEqual([true, true])
+      const free = own.find((p) => !p.alt)!
+      return free
+    }],
+    ["When I cancel the group", async (free) => {
+      expect(decline(free.id).textContent).toContain('Cancel all 2')
+      click(decline(free.id))
+    }],
+    ["Then the original source returns", async () => {
+      await waitFor(() => expect(disk()).toBe(SOURCE))
+    }],
+  )
 
   test('accepting a change in the files moves the baseline and writes nothing', async () => {
     list()

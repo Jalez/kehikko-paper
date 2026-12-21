@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MESSAGE, PROTOCOL, type EpicPart, type Passage } from 'kehikot-module-protocol'
@@ -280,31 +281,38 @@ describe('with nothing picked', () => {
 })
 
 describe('a part whose file is \\include’d is picked', () => {
-  test('its files are compiled on their own, and that PDF takes the pane — its sheets called by the paper’s pages', async () => {
-    const canvas = await framed(PARTS())
-    await waitFor(() => expect(inFront()).toBe('whole'))
-    canvas.context(PARTS('the-method'))
-    /* At once: the chapter's pages in the whole paper, as a pick always showed. */
-    await waitFor(() => expect(screen.getByTestId('preview').getAttribute('data-pages')).toBe('8,9'))
-    /* Then its own PDF. Asked for once the pick has held still, and for the whole paper to be of this text first. */
-    await waitFor(() => expect(inFront()).toBe('part'))
-    const posts = asked('/api/part', 'POST')
-    expect(posts).toHaveLength(1)
-    expect(posts[0]!.body).toEqual({ files: ['chapters/method.tex'], full: true })
-    expect(asked('/api/compile')).toEqual([])
+  journey('UC-PAPER-11',
+    ["Given the whole paper is visible", async () => {
+      const canvas = await framed(PARTS())
+      await waitFor(() => expect(inFront()).toBe('whole'))
+      return canvas
+    }],
+    ["When I pick the method", async (canvas) => {
+      canvas.context(PARTS('the-method'))
+    }],
+    ["Then its own PDF opens with the paper’s page numbers", async () => {
+      /* At once: the chapter's pages in the whole paper, as a pick always showed. */
+      await waitFor(() => expect(screen.getByTestId('preview').getAttribute('data-pages')).toBe('8,9'))
+      /* Then its own PDF. Asked for once the pick has held still, and for the whole paper to be of this text first. */
+      await waitFor(() => expect(inFront()).toBe('part'))
+      const posts = asked('/api/part', 'POST')
+      expect(posts).toHaveLength(1)
+      expect(posts[0]!.body).toEqual({ files: ['chapters/method.tex'], full: true })
+      expect(asked('/api/compile')).toEqual([])
 
-    const pane = panes['chapters/method']!
-    expect(pane.url).toContain(`part=${KEY}`)
-    /* In ITS sheets: the two the chapter printed, and not the title pages or the bibliography `main.tex` printed. */
-    expect(pane.pages).toEqual([6, 7])
-    /* And what each sheet is called: the page of the paper. */
-    expect(pane.numbers).toEqual([null, null, null, null, null, 8, 9, null])
-    expect(pane.total).toBe(12)
-    expect(openFile()).toBe('chapters/method.tex')
-    expect(document.querySelector('[data-no-pages]')).toBeNull()
-    /* No row about any of it. */
-    expect(document.querySelectorAll('[data-focus], .paper-focus, [data-focus-note], [role="alert"]').length).toBe(0)
-  })
+      const pane = panes['chapters/method']!
+      expect(pane.url).toContain(`part=${KEY}`)
+      /* In ITS sheets: the two the chapter printed, and not the title pages or the bibliography `main.tex` printed. */
+      expect(pane.pages).toEqual([6, 7])
+      /* And what each sheet is called: the page of the paper. */
+      expect(pane.numbers).toEqual([null, null, null, null, null, 8, 9, null])
+      expect(pane.total).toBe(12)
+      expect(openFile()).toBe('chapters/method.tex')
+      expect(document.querySelector('[data-no-pages]')).toBeNull()
+      /* No row about any of it. */
+      expect(document.querySelectorAll('[data-focus], .paper-focus, [data-focus-note], [role="alert"]').length).toBe(0)
+    }],
+  )
 
   test('everything asked about a place is asked of the PDF in front', async () => {
     await framed(PARTS('the-method'))

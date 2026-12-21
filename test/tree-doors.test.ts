@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -56,18 +57,25 @@ const tool = (name: string, args: Record<string, unknown>): string =>
   (answer('POST', '/mcp', new URLSearchParams(), { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { project, epic: PROJECT_PAPER, ...args } } })!.body as { result: { content: { text: string }[] } }).result.content[0]!.text
 
 describe('the tools on the tree', () => {
-  test('read_paper at Root is everything; at depth 1 and depth 3, that space and what is under it', () => {
-    const all = tool('read_paper', {})
-    for (const words of ['Root words', 'Auth words', 'Codes words', 'Billing words']) expect(all).toContain(words)
-    const auth = tool('read_paper', { space: ['auth'] })
-    expect(auth).toContain('Auth words')
-    expect(auth).toContain('Codes words')
-    expect(auth).not.toContain('Billing words')
-    expect(auth).not.toContain('Root words')
-    const codes = tool('read_paper', { space: ['auth', 'login', 'otp'] })
-    expect(codes).toContain('Codes words')
-    expect(codes).not.toContain('Login words')
-  })
+  journey('UC-PAPER-19',
+    ["Given Root includes several spaces", async () => {
+      const all = tool('read_paper', {})
+      for (const words of ['Root words', 'Auth words', 'Codes words', 'Billing words']) expect(all).toContain(words)
+    }],
+    ["When the agent requests the Auth space", async () => {
+      const auth = tool('read_paper', { space: ['auth'] })
+      return auth
+    }],
+    ["Then the reply includes descendants and excludes siblings and ancestors", async (auth) => {
+      expect(auth).toContain('Auth words')
+      expect(auth).toContain('Codes words')
+      expect(auth).not.toContain('Billing words')
+      expect(auth).not.toContain('Root words')
+      const codes = tool('read_paper', { space: ['auth', 'login', 'otp'] })
+      expect(codes).toContain('Codes words')
+      expect(codes).not.toContain('Login words')
+    }],
+  )
 
   test('list_sections names each space’s heading by its path in the project, narrowed the same way', () => {
     const sections = JSON.parse(tool('list_sections', { space: ['auth', 'login'] })) as { path: string; title: string; level: number }[]
@@ -131,22 +139,30 @@ describe('the one descriptor', () => {
 })
 
 describe('saving the one paper to git', () => {
-  test('commits the paper’s folders and none of the other modules’ files beside them', () => {
-    const repo = onTree('committing')
-    const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
-    git('init', '-q')
-    // configured in the repository, not `-c`: commitPaper runs its own git and
-    // refuses a guessed identity, and CI has none of its own
-    git('config', 'user.name', 't')
-    git('config', 'user.email', 't@example.invalid')
-    put(join(paperOf(repo, []), 'frame.tex'), '\\documentclass{article}\n\\begin{document}\n\\end{document}\n')
-    put(join(paperOf(repo, ['auth']), 'section.tex'), 'Auth.\n')
-    put(join(repo, '.kehikot', 'modules', 'notes', 'notes.json'), '{}\n')
-    const made = commitPaper(join(repo, '.kehikot'), 'Paper', '', ['modules/paper', 'spaces/auth/modules/paper'])
-    expect(made.at).toBe('committed')
-    const files = git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n').sort()
-    expect(files).toEqual(['.kehikot/modules/paper/frame.tex', '.kehikot/spaces/auth/modules/paper/section.tex'])
-  })
+  journey('UC-PAPER-18',
+    ["Given the project has a frame, a section and notes", async () => {
+      const repo = onTree('committing')
+      const git = (...args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
+      git('init', '-q')
+      // configured in the repository, not `-c`: commitPaper runs its own git and
+      // refuses a guessed identity, and CI has none of its own
+      git('config', 'user.name', 't')
+      git('config', 'user.email', 't@example.invalid')
+      put(join(paperOf(repo, []), 'frame.tex'), '\\documentclass{article}\n\\begin{document}\n\\end{document}\n')
+      put(join(paperOf(repo, ['auth']), 'section.tex'), 'Auth.\n')
+      put(join(repo, '.kehikot', 'modules', 'notes', 'notes.json'), '{}\n')
+      return { repo, git }
+    }],
+    ["When I save the paper to Git", async ({ repo, git }) => {
+      const made = commitPaper(join(repo, '.kehikot'), 'Paper', '', ['modules/paper', 'spaces/auth/modules/paper'])
+      return { made, git }
+    }],
+    ["Then the commit contains only the frame and section", async ({ made, git }) => {
+      expect(made.at).toBe('committed')
+      const files = git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n').sort()
+      expect(files).toEqual(['.kehikot/modules/paper/frame.tex', '.kehikot/spaces/auth/modules/paper/section.tex'])
+    }],
+  )
 })
 
 describe('front and back parts', () => {

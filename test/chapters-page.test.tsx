@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
@@ -249,20 +250,26 @@ describe('on a host that keeps the parts', () => {
     expect(control()!.value).toBe('')
   })
 
-  test('the first press takes over EVERY part’s chapter as the parts said them, with the one change — once — and tells the canvas', async () => {
-    await framed(PARTS())
-    await jumpTo('chapters/results.tex')
-    await waitFor(() => expect(control()).not.toBeNull())
-    choose('the-results')
-    await waitFor(() => expect(writes()).toHaveLength(1))
-    expect(writes()[0]).toEqual({
-      method: 'POST',
-      path: '/api/chapters',
-      body: { chapters: { 'the-design': 'chapters/design.tex', 'the-method': 'chapters/method.tex', 'the-results': 'chapters/results.tex' } },
-    })
-    await waitFor(() => expect(asked('content.changed').map((one) => one.params)).toEqual([{ epic: EPIC }]))
-    await waitFor(() => expect(control()!.value).toBe('the-results'))
-  })
+  journey('UC-PAPER-10',
+    ["Given the results chapter is open", async () => {
+      await framed(PARTS())
+      await jumpTo('chapters/results.tex')
+      await waitFor(() => expect(control()).not.toBeNull())
+    }],
+    ["When I choose the results part", async () => {
+      choose('the-results')
+    }],
+    ["Then the assignments are saved together and the canvas hears about it", async () => {
+      await waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0]).toEqual({
+        method: 'POST',
+        path: '/api/chapters',
+        body: { chapters: { 'the-design': 'chapters/design.tex', 'the-method': 'chapters/method.tex', 'the-results': 'chapters/results.tex' } },
+      })
+      await waitFor(() => expect(asked('content.changed').map((one) => one.params)).toEqual([{ epic: EPIC }]))
+      await waitFor(() => expect(control()!.value).toBe('the-results'))
+    }],
+  )
 
   test('from then on the record is this module’s: a second change is made to IT, whatever the parts go on saying', async () => {
     kept = { 'the-design': 'chapters/design.tex', 'the-results': 'chapters/results.tex' }
