@@ -192,14 +192,14 @@ function asHashes(value: unknown): Record<string, string> | null {
   return out
 }
 
-/**
- * Whether the host's context says this page is not shown (2.8.0): this module's container is folded
- * (`containers[].folded`, protocol 2.9.0), or the canvas is on "All epics" (`scope: 'project'`),
- * under which a host covers a module that works on one epic. What else hides a page — another
- * kehikko, a hidden tab — reaches the page another way (`use-shown.ts`).
- */
-export function hiddenBy(context: { containers?: readonly { module: string; folded?: boolean }[]; scope?: string }): boolean {
-  if (context.scope === 'project') return true
+/** A folded container or the legacy flat "All epics" view hides Paper.
+ * On the tree, project scope is Root and shows the whole paper. */
+export function hiddenBy(context: {
+  containers?: readonly { module: string; folded?: boolean }[]
+  scope?: string
+  storage?: unknown
+}): boolean {
+  if (context.scope === 'project' && storageOf(context) !== 'tree') return true
   return context.containers?.find((one) => one.module === ID)?.folded === true
 }
 
@@ -225,7 +225,7 @@ export function usePaper(framed: boolean) {
   const [parts, setParts] = useState<readonly EpicPart[]>(NO_PARTS)
   /** The space the canvas is on, on the tree of spaces: ids, root first; `[]` for Root and off the tree. */
   const [space, setSpace] = useState<readonly string[]>(NO_SPACE)
-  /** The host's context says this page is not shown: its container folded, or the canvas on "All epics". */
+  /** The host's context says this page is not shown: its container folded, or the flat canvas on "All epics". */
   const [hostHides, setHostHides] = useState(false)
 
   const goto = useRef<GotoHandler>(() => {})
@@ -390,6 +390,8 @@ export function usePaper(framed: boolean) {
   }, [drawn, ready, loading])
   /* The container's string, which the host store replaces when the person moves to another kehikko. */
   kept.current = host.kept
+  /* Root has no open epic. Give the shared cover the same paper key as the reader. */
+  const coverEpic = storageOf(host.context) === 'tree' ? PROJECT_PAPER : host.epic
   const { where, resize, request, point, passage: pointed, header, footer, answers, drawsHeader, drawsFooter, activity } = host
   /* Whether the host draws this module's header: its own word when it has one (1.4.0), else a press having arrived. */
   const hostDraws = drawsHeader ?? pressed
@@ -679,7 +681,7 @@ export function usePaper(framed: boolean) {
       /** Whether anything is framing this page, and what the canvas is on: what the shared cover asks. */
       where,
       projectPath: host.projectPath,
-      epic: host.epic,
+      epic: coverEpic,
       said,
       setSaid,
       resize,
@@ -726,7 +728,7 @@ export function usePaper(framed: boolean) {
       askAgain,
       again,
     }),
-    [sight, where, host.projectPath, host.epic, said, resize, point, pointed, request, host.openAddress, parts, space, keep, show, start, setPaper, disk, proposals, facts, review, refreshProposals, heardFor, epicOnScreen, answerOne, acceptAll, busy, saving, save, askAgain, again, header, footer, drawsFooter, activity, hostDraws, answers],
+    [sight, where, host.projectPath, coverEpic, said, resize, point, pointed, request, host.openAddress, parts, space, keep, show, start, setPaper, disk, proposals, facts, review, refreshProposals, heardFor, epicOnScreen, answerOne, acceptAll, busy, saving, save, askAgain, again, header, footer, drawsFooter, activity, hostDraws, answers],
   )
 }
 

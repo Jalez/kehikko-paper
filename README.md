@@ -90,7 +90,9 @@ the move puts the papers' bibliography lines there. The page re-reads only
 for writes under a `modules/paper/` folder (`writesPaper`).
 
 Viewing a space narrows the page to its section and every section under it
-(`filesOfSpace`, `spaceNarrowed`); Root shows the whole paper. The door's
+(`filesOfSpace`, `spaceNarrowed`); Root shows the whole paper.
+Paper follows the open space by default. At Root it stays visible without
+pinning and keeps listening for changes across the project. The door's
 reading tools take `space` (a path of ids, `[]` for Root) and narrow the same
 way; `epic` is not needed. Starting a paper in a space starts that space's
 section (and Root's frame, when there is none yet). A suggestion or a file

@@ -317,6 +317,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   /* What its content belongs to (protocol 2.29.0): one mode per scope, the default first. */
   modes: [
     { id: 'paper', label: 'Paper', scope: 'epic', scopeSays: 'the open epic’s paper' },
+    { id: 'project', label: 'Whole paper', scope: 'project', scopeSays: 'the whole project’s paper' },
   ],
   mcp: {
     url: '/mcp',

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { HELP_LIMITS, PROTOCOL, helpOf, manifestSchema } from 'kehikot-module-protocol'
+import { HELP_LIMITS, PROTOCOL, helpOf, manifestSchema, showsProject } from 'kehikot-module-protocol'
 
 import { HELP, ID, MANIFEST } from '../manifest.ts'
 
@@ -24,12 +24,10 @@ describe('what this app claims about itself', () => {
     expect(manifestSchema.parse(MANIFEST).declares.provides).toEqual(['documents'])
   })
 
-  test('its mode is scoped to an epic, in protocol 2’s word for it', () => {
-    /* `journey` was protocol 1's spelling and is what raised the number. An
-       epic-scoped mode is the only kind that is told which epic is open, which
-       is the only thing this app needs to know. */
-    expect(MANIFEST.modes).toHaveLength(1)
-    expect(MANIFEST.modes[0]?.scope).toBe('epic')
+  test('the default stays on the open space and the host can show Paper at Root', () => {
+    const manifest = manifestSchema.parse(MANIFEST)
+    expect(manifest.modes?.[0]).toMatchObject({ id: 'paper', scope: 'epic' })
+    expect(showsProject(manifest)).toBe(true)
   })
 
   test('it declares storage, because it serves its own /api', () => {
