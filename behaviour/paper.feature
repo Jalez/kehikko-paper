@@ -137,3 +137,9 @@ Feature: Paper
     Given a parent and two chapters each have a section.tex
     When I visit both chapters then the parent and Root
     Then the editor and footer follow every selection
+
+  @UC-PAPER-24
+  Scenario: I reopen an unsaved draft in the same tab
+    Given I have typed a draft that has not yet been saved
+    When I close the editor before autosave and reopen it in the same tab
+    Then the reopened editor restores my draft and saves it once

@@ -11,22 +11,7 @@ export interface PartHeard {
   status: PartStatus | null
 }
 
-/**
- * Where the paper's build stands, and asking for another.
- *
- * The server holds the queue — one compile per paper, a newer request killing
- * an older one — so this is only the page's end of it: what the last answer
- * was, and whether a question is still out. A reply to a request that has
- * since been superseded HERE is dropped, since the newer request's reply is
- * the one that describes the text now on disk.
- *
- * Two kinds of build, one queue. `compile` is the whole paper. `compilePart`
- * is the picked parts' files on their own (`compile/part.ts`), and its answer
- * carries the whole paper's status too, because making a part may have meant
- * compiling the paper first. A newer request of either kind supersedes an
- * older one of either, here as on the server.
- */
-export function useBuild(epic: string | null) {
+function useBuildStatus(epic: string | null) {
   const [build, setBuild] = useState<BuildStatus | null>(null)
   const [part, setPart] = useState<PartHeard | null>(null)
   const [compiling, setCompiling] = useState(false)
@@ -72,6 +57,27 @@ export function useBuild(epic: string | null) {
       /* The server went away. What is on screen stands. */
     }
   }, [])
+
+  return { build, setBuild, part, setPart, compiling, setCompiling, asked, supersede, wanted, on, refresh }
+}
+
+/**
+ * Where the paper's build stands, and asking for another.
+ *
+ * The server holds the queue — one compile per paper, a newer request killing
+ * an older one — so this is only the page's end of it: what the last answer
+ * was, and whether a question is still out. A reply to a request that has
+ * since been superseded HERE is dropped, since the newer request's reply is
+ * the one that describes the text now on disk.
+ *
+ * Two kinds of build, one queue. `compile` is the whole paper. `compilePart`
+ * is the picked parts' files on their own (`compile/part.ts`), and its answer
+ * carries the whole paper's status too, because making a part may have meant
+ * compiling the paper first. A newer request of either kind supersedes an
+ * older one of either, here as on the server.
+ */
+export function useBuild(epic: string | null) {
+  const { build, setBuild, part, setPart, compiling, setCompiling, asked, supersede, wanted, on, refresh } = useBuildStatus(epic)
 
   const compile = useCallback(async (): Promise<void> => {
     const epicNow = on.current

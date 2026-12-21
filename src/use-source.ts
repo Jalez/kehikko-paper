@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { Proposal } from '../latex/propose.ts'
 import type { Paper } from '../store.ts'
 import { filesOf } from './lib/files.ts'
 import { held } from 'kehikot-module-protocol/client'
 
-import { hunksOf } from '../latex/hunks.ts'
+import { changedBy, type Changed } from './source-changes.ts'
 import { mergeThree } from '../latex/merge.ts'
 import { json, post, standingAs, standingIn } from './api.ts'
 import { heldAtProject } from './held-at-project.ts'
 import { eolOf, toDisk, toEditor, type Eol } from './lib/offsets.ts'
+
+export { changedBy, type Changed } from './source-changes.ts'
 
 /**
  * The text of the paper's files as the editor holds them, and getting it to
@@ -167,10 +169,20 @@ export function useSource({
   if (epicRef.current !== epic) {
     epicRef.current = epic
     docs.current = new Map()
-    for (const one of timers.current.values()) clearTimeout(one)
     timers.current = new Map()
     loading.current = new Set()
   }
+  /* The tab keeps the draft for the next editor. This editor must stop
+     saving it, including when a read or save finishes after unmount. */
+  useLayoutEffect(() => {
+    epicRef.current = epic
+    const pending = timers.current
+    return () => {
+      epicRef.current = null
+      for (const timer of pending.values()) clearTimeout(timer)
+      pending.clear()
+    }
+  }, [epic])
   useEffect(() => {
     setFile(main)
     setConflict(null)
@@ -317,7 +329,7 @@ export function useSource({
           void saveNow(name).then(() => {
             /* Typed during the save: go again, after the same pause. */
             const now = docs.current.get(name)
-            if (now && now.text !== now.saved && !conflictRef.current && !timers.current.has(name)) {
+            if (epicRef.current === epic && now && now.text !== now.saved && !conflictRef.current && !timers.current.has(name)) {
               timers.current.set(
                 name,
                 setTimeout(() => {
@@ -330,7 +342,7 @@ export function useSource({
         }, saveDelay),
       )
     },
-    [file, redraw, saveDelay, saveNow, hold],
+    [epic, file, redraw, saveDelay, saveNow, hold],
   )
 
   editRef.current = edit
@@ -475,39 +487,4 @@ export function useSource({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [file, doc, doc?.text, doc?.hash, edit, flush, fresh, load, rev, state, failure, conflict, takeTheirs, keepMine, taken, changed],
   )
-}
-
-/** A stretch of a file's text that the disk replaced. `n` counts them, so the same range twice is still news. */
-export interface Changed {
-  file: string
-  from: number
-  to: number
-  /** Every stretch that changed, the first included, in order: each is marked where it is printed, and nothing between them. */
-  parts?: { from: number; to: number }[]
-  n: number
-}
-
-/**
- * Where two texts first differ, as a range of the NEW one.
- *
- * ONE change, the first, and not the stretch from the first to the last: an
- * agent that edited a heading and a sentence three pages below it did not
- * change everything between them, and a mark on the PDF drawn over all of it
- * points at text nobody touched. The first change is where a person is taken;
- * the rest are walked to one at a time. Words, not lines: a changed word in a
- * long line is that word. Empty (`from === to`) when something was only taken
- * out there.
- */
-export function changedBy(file: string, old: string, next: string, was: Changed | null): Changed | null {
-  if (old === next) return was
-  const all = hunksOf(old, next)
-  const first = all[0]
-  if (!first) return was
-  return {
-    file,
-    from: first.newFrom,
-    to: first.newTo,
-    ...(all.length > 1 ? { parts: all.map((one) => ({ from: one.newFrom, to: one.newTo })) } : {}),
-    n: (was?.n ?? 0) + 1,
-  }
 }

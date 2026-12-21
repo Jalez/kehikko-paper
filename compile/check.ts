@@ -1,15 +1,20 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { carry, passageOf, runsTogether, touchesPassage, type Check, type Proposal } from '../latex/propose.ts'
 import { touched } from '../news.ts'
 import { onProjectLeft } from '../stale.ts'
-import { MAIN, confine, hashOf, paperAt, paperRoot, projectOf, shapeOf } from '../store.ts'
-import { TIMEOUT_MS, buildDir, engines, firstError, goodInputs, isBuilding, judge, linked, missingOf, names, newJob, onBuilds, real, runAll, stop, unfetched, type Job } from './build.ts'
+import { MAIN, confine, hashOf, paperAt, paperRoot, shapeOf } from '../store.ts'
+import { TIMEOUT_MS, buildDir, engines, firstError, goodInputs, isBuilding, judge, missingOf, names, newJob, onBuilds, real, runAll, stop, unfetched, type Job } from './build.ts'
 import { chooseEngine, namedEngine, needsBiber, runsFor, type Engine } from './engine.ts'
 import { driverText, inFolders, linkedTree } from './tree.ts'
 import { forgetVerdicts, inputsKey, inputsOf, known, remember, type Inputs, type Verdict } from './verdicts.ts'
+import { checkSaid } from './check-message.ts'
+import { copied } from './check-copy.ts'
+
+export { checkSaid, errorForAgent } from './check-message.ts'
+export { copied } from './check-copy.ts'
 
 /**
  * Whether the paper compiles with a suggestion in it, found out before the
@@ -64,8 +69,6 @@ export const BUDGET_MS = 120_000
 const SETTLE_MS = 4000
 /** What a paper's own text may come to, for a copy of it to be made and compiled. */
 const MAX_COPY_BYTES = 12_000_000
-const MAX_ERROR = 240
-const MAX_LINKS = 3000
 
 let on = false
 let settle = SETTLE_MS
@@ -231,8 +234,6 @@ export interface Checked {
   together: Check | null
 }
 
-const NOT_YET = 'Not checked yet whether it compiles.'
-
 /**
  * What is known of whether the paper compiles with each of these suggestions,
  * and asking for what is not.
@@ -331,69 +332,6 @@ export function checkOf(project: string, epic: string, edits: readonly Splice[],
   const one = withEdits(at, edits)
   const found = one ? verdictOf(at.root, one.key) : null
   return found ? checkSaid(found, verdictOf(at.root, at.base), what, false, false) : null
-}
-
-/** The words, from what was found with the change and without it. Pure. */
-export function checkSaid(found: Verdict | null, base: Verdict | null, what: string, now: boolean, spent: boolean): Check {
-  if (!found) {
-    if (now) return { state: 'checking', says: 'Checking whether it compiles…' }
-    if (spent) return { state: 'later', says: `${NOT_YET} Too much is waiting, or the paper takes long to compile: more is checked once some of it is answered.` }
-    return { state: 'later', says: NOT_YET }
-  }
-  if (found.ok === null) return { state: 'none', says: `Not checked whether it compiles: ${found.why ?? 'it could not be told.'}` }
-  if (found.ok) return base?.ok === false ? { state: 'fixes', says: `The paper does not compile now. With ${what} it does.` } : { state: 'ok', says: 'Compiles.' }
-  if (!base) return { state: 'later', says: `${NOT_YET} With ${what} it does not; whether it does without is being checked.` }
-  const first = short(found.error)
-  if (base.ok === null) return { state: 'already', first, says: `With ${what} the paper does not compile (${first}). Whether it did without could not be told.` }
-  if (base.ok === false) return { state: 'already', first: short(base.error), says: `The paper already does not compile, with or without ${what}. First error as it is: ${sentence(base.error)}` }
-  return { state: 'breaks', first, says: `The paper compiles now and would not with ${what}. First error: ${sentence(found.error)}` }
-}
-
-const sentence = (error: string | null): string => short(error).replace(/([^.!?…])$/, '$1.')
-
-/**
- * The errors LaTeX words itself, as an agent is told them: with no name in them
- * but LaTeX's own.
- *
- * A suggestion is a program that runs before anybody has accepted it, and an
- * error can be made to say what the engine can read: any file of the project
- * (`\errmessage`). The person is shown the whole of it, as of their own
- * compile; a caller of the MCP door, which hands out the paper's own files and
- * no others, is not handed the rest of the project through this.
- */
-const OWN_WORDS: readonly [RegExp, string][] = [
-  [/^Undefined control sequence/, 'Undefined control sequence.'],
-  [/^Missing \$ inserted/, 'Missing $ inserted.'],
-  [/^Missing \{ inserted/, 'Missing { inserted.'],
-  [/^Missing \} inserted/, 'Missing } inserted.'],
-  [/^Missing \S{1,12} inserted/, 'Something missing was inserted.'],
-  [/^Extra \}/, 'Extra }, or forgotten $.'],
-  [/^Extra alignment tab/, 'Extra alignment tab.'],
-  [/^Misplaced /, 'Something is misplaced.'],
-  [/^Too many \}'s/, "Too many }'s."],
-  [/^Paragraph ended before /, 'A paragraph ended before a command was complete: a brace may be missing.'],
-  [/^File ended while scanning /, 'The file ended inside a command: a brace may be missing.'],
-  [/^Double (?:super|sub)script/, 'Double superscript or subscript.'],
-  [/missing \\item/, 'A list without \\item.'],
-  [/^LaTeX Error: \\begin\{/, '\\begin and \\end do not match.'],
-  [/^LaTeX Error: Environment /, 'An environment is not defined.'],
-  [/^(?:! ?)?LaTeX Error: File /, 'A file it names was not found.'],
-  [/^LaTeX Error: Not in outer par mode/, 'Not in outer par mode.'],
-  [/^LaTeX Error: Can be used only in preamble/, 'Can be used only in the preamble.'],
-  [/^Emergency stop/, 'Emergency stop.'],
-]
-
-/** The first error as an agent is told it: LaTeX's own words, or where it is and that the person sees the rest. */
-export function errorForAgent(first: string): string {
-  const [, where = '', message = ''] = /^((?:[\w./-]{1,200}\.tex(?:, line \d{1,6})?: |line \d{1,6}: )?)([\s\S]*)$/.exec(first) ?? []
-  return `${where}${OWN_WORDS.find(([one]) => one.test(message))?.[1] ?? 'an error the person sees in full.'}`
-}
-
-/** The engine's words as one line of plain text. */
-function short(error: string | null): string {
-  // eslint-disable-next-line no-control-regex
-  const line = (error ?? 'the engine named none').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return line.length > MAX_ERROR ? `${line.slice(0, MAX_ERROR - 1)}…` : line
 }
 
 /* ------------------------------------------------------------- the queue */
@@ -522,40 +460,6 @@ function sweep(all: string): void {
     }
   }
 }
-
-/**
- * The paper's folder in `tree`, as links, with these files as real files of
- * their own; answers where in `tree` it is.
- *
- * Every file written here is NEW (`wx`), in a folder that is really in `tree`:
- * a link to the person's file is never opened for writing, whatever went
- * wrong before.
- */
-export function copied(root: string, project: string | null, tree: string, changed: ReadonlyMap<string, Buffer>): string {
-  mkdirSync(tree, { recursive: true })
-  const top = project ? (real(project) ?? projectOf(project)) : null
-  const up = top && root.startsWith(`${top}/`) ? relative(top, root).split('/') : []
-  let from = top && up.length ? top : root
-  let at = tree
-  for (const part of up) {
-    for (const name of names(from).slice(0, MAX_LINKS)) if (!name.startsWith('.') && name !== part) symlinkSync(join(from, name), join(at, name))
-    from = join(from, part)
-    at = join(at, part)
-    mkdirSync(at)
-  }
-  const folders = new Set<string>()
-  for (const file of changed.keys()) for (let dir = dirname(file); dir !== '.'; dir = dirname(dir)) folders.add(dir)
-  linked(root, at, folders, new Set(changed.keys()))
-  const home = realpathSync(tree)
-  for (const [file, bytes] of changed) {
-    const to = join(at, file)
-    const dir = realpathSync(dirname(to))
-    if (dir !== home && !dir.startsWith(`${home}/`)) throw new Error(`${file} is not in the copy`)
-    writeFileSync(to, bytes, { flag: 'wx' })
-  }
-  return at
-}
-
 /** Stop checking: the server is stopping. */
 export function stopChecks(): void {
   on = false

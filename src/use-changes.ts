@@ -3,6 +3,12 @@ import { useEffect, useRef } from 'react'
 
 import { apiUrl, json, standingIn, streams } from './api.ts'
 
+function watchChanges(epic: string, fresh: (said: unknown) => void) {
+  return subscribe<unknown>(apiUrl('/api/watch', { epic }), (said, name) => {
+    if (name === 'ready' || name === 'changed') fresh(said)
+  }, { events: ['ready', 'changed'], probe: true, EventSource: streams.EventSource })
+}
+
 /**
  * Keeping up with a paper (2.8.0): what has been suggested, what is waiting to be saved and what
  * each file hashes to on disk — one answer, `/api/changes`, asked only while the page is SHOWN.
@@ -111,11 +117,7 @@ export function useChanges(
       if (asking && tag.current.tag === '') return
       ask()
     }
-    const unsubscribe = shown
-      ? subscribe<unknown>(apiUrl('/api/watch', { epic }), (said, name) => {
-          if (name === 'ready' || name === 'changed') fresh(said)
-        }, { events: ['ready', 'changed'], probe: true, EventSource: streams.EventSource })
-      : () => {}
+    const unsubscribe = shown ? watchChanges(epic, fresh) : () => {}
 
     askNow.current = () => ask(true)
     ask()

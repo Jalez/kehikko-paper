@@ -113,6 +113,50 @@ export function footerItems(state: FooterState): FooterItemInput[] {
   })
   if (state.failure) items.push({ kind: 'text', id: 'failure', text: text(state.failure), level: 'critical', tooltip: tip(state.failure) })
 
+  items.push(...suggestionItems(state))
+
+  if (state.outOfDate) {
+    const n = state.outOfDate
+    items.push({
+      kind: 'text',
+      id: 'out-of-date',
+      text: `${n} out of date`,
+      level: 'warn',
+      align: 'center',
+      tooltip: tip(`${n} suggestion${n === 1 ? ' was' : 's were'} made on text that has changed since. The Changes pane says why of each; the header's Cancel out-of-date suggestions clears ${n === 1 ? 'it' : 'them'}.`),
+    })
+  }
+  const accepted = state.accepted
+  if (accepted && accepted.count > 0) {
+    const auto = accepted.auto ? `, ${accepted.auto} automatically` : ''
+    items.push({
+      kind: 'text',
+      id: 'accepted',
+      text: `${accepted.count} accepted`,
+      align: 'center',
+      optional: true,
+      tooltip: tip(`${accepted.count} change${accepted.count === 1 ? '' : 's'} accepted${auto}. The header's Accepted changes lists them; Cancel the last accepted change undoes one.`),
+    })
+  }
+
+  const build = buildOf(state)
+  if (build) {
+    items.push({
+      kind: 'text',
+      id: 'build',
+      text: build.text,
+      level: build.level,
+      align: 'end',
+      tooltip: tip(state.unconfined ? `${build.tooltip} ${state.unconfined}` : build.tooltip),
+    })
+  }
+  if (state.section) items.push({ kind: 'text', id: 'section', text: text(state.section), align: 'end', optional: true, tooltip: tip(state.section) })
+  if (state.page !== null && state.pages) items.push({ kind: 'text', id: 'page', text: `p. ${state.page}/${state.pages}`, align: 'end', tooltip: `Page ${state.page} of ${state.pages}` })
+  return items
+}
+
+function suggestionItems(state: FooterState): FooterItemInput[] {
+  const items: FooterItemInput[] = []
   const q = state.suggest
   if (q.stops > 0) {
     items.push({ kind: 'run', id: FOOT.PREV, label: 'Previous suggestion', icon: 'chevron-left', shortcut: '⌥[', align: 'center' })
@@ -157,43 +201,5 @@ export function footerItems(state: FooterState): FooterItemInput[] {
       tooltip: tip(state.baseline),
     })
   }
-
-  if (state.outOfDate) {
-    const n = state.outOfDate
-    items.push({
-      kind: 'text',
-      id: 'out-of-date',
-      text: `${n} out of date`,
-      level: 'warn',
-      align: 'center',
-      tooltip: tip(`${n} suggestion${n === 1 ? ' was' : 's were'} made on text that has changed since. The Changes pane says why of each; the header's Cancel out-of-date suggestions clears ${n === 1 ? 'it' : 'them'}.`),
-    })
-  }
-  const accepted = state.accepted
-  if (accepted && accepted.count > 0) {
-    const auto = accepted.auto ? `, ${accepted.auto} automatically` : ''
-    items.push({
-      kind: 'text',
-      id: 'accepted',
-      text: `${accepted.count} accepted`,
-      align: 'center',
-      optional: true,
-      tooltip: tip(`${accepted.count} change${accepted.count === 1 ? '' : 's'} accepted${auto}. The header's Accepted changes lists them; Cancel the last accepted change undoes one.`),
-    })
-  }
-
-  const build = buildOf(state)
-  if (build) {
-    items.push({
-      kind: 'text',
-      id: 'build',
-      text: build.text,
-      level: build.level,
-      align: 'end',
-      tooltip: tip(state.unconfined ? `${build.tooltip} ${state.unconfined}` : build.tooltip),
-    })
-  }
-  if (state.section) items.push({ kind: 'text', id: 'section', text: text(state.section), align: 'end', optional: true, tooltip: tip(state.section) })
-  if (state.page !== null && state.pages) items.push({ kind: 'text', id: 'page', text: `p. ${state.page}/${state.pages}`, align: 'end', tooltip: `Page ${state.page} of ${state.pages}` })
   return items
 }

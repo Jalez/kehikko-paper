@@ -62,19 +62,7 @@ const INLINE = 4
 
 const ROW = 'hover:bg-accent flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left disabled:opacity-50'
 
-export function HeaderFallback({
-  items,
-  onPress,
-  align = 'right',
-  className,
-}: {
-  items: readonly HeaderItemInput[]
-  onPress: Press
-  /** Which edge of the control its panel hangs from. */
-  align?: 'left' | 'right'
-  /** Where it stands: in a line, or laid over a corner. */
-  className?: string
-}) {
+function useMenu() {
   const [open, setOpen] = useState(false)
   const [armed, setArmed] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -99,6 +87,23 @@ export function HeaderFallback({
       window.removeEventListener('blur', away)
     }
   }, [open])
+  return { open, setOpen, armed, setArmed, box }
+}
+
+export function HeaderFallback({
+  items,
+  onPress,
+  align = 'right',
+  className,
+}: {
+  items: readonly HeaderItemInput[]
+  onPress: Press
+  /** Which edge of the control its panel hangs from. */
+  align?: 'left' | 'right'
+  /** Where it stands: in a line, or laid over a corner. */
+  className?: string
+}) {
+  const { open, setOpen, armed, setArmed, box } = useMenu()
 
   if (!items.length) return null
   const busy = items.some((item) => item.kind === 'run' && item.state === 'busy')
